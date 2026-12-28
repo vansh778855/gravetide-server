@@ -7,7 +7,7 @@ import { stun } from './brain.js';
 const hyp = Math.hypot, f2 = (n) => +n.toFixed(2);
 /** Lower is better, in the order of R.AIMS. */
 const WISH = [(p, z, d) => d, (p, z) => hyp(z.x - FIRE.x, z.z - FIRE.z), (p, z, d) => -z.max * 1e3 + d, (p, z, d) => z.hp * 1e3 + d];
-const real = (sim, z) => z.st !== ST.gone && z.st !== ST.feign && !(z.veil > sim.t) && z.hp > 0;
+const real = (sim, z) => z.st !== ST.gone && z.st !== ST.feign && z.st !== ST.under && z.st !== ST.doze && !(z.veil > sim.t) && z.hp > 0;
 const heavy = (z) => z.lap !== undefined || !!R.ZOMBIES[z.kind]?.heavy;
 /** Nothing between the machine and its target. Its own body does not count. */
 function sees(sim, p, z, up) {
@@ -119,9 +119,16 @@ export function work(sim, p, dt) {
     p.at = z?.id ?? 0;
   }
   if (!z) return;
+  if (!(p.am > 0)) { // empty: it says so once
+    if (!p.dry) { p.dry = true; sim.emit({ e: 'dry', id: p.id }, null); }
+    return;
+  }
+  p.dry = false;
   sim.tshots.push([p.id, z.id]);
   if (p.cd > 0) return;
   p.cd = T.every;
+  p.am = Math.max(0, p.am - T.use);
+  sim.busyT.add(p);
   ACT[p.t](sim, p, z, R.towerDmg(p.t, p.lv), T);
 }
 

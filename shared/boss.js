@@ -1,6 +1,6 @@
 /** Five named bosses, one every tenth night, then again and stronger. */
 import { clamp } from './rng.js';
-import { groundY, coastRadius } from './island.js';
+import { groundY } from './island.js';
 import { ST, wrap, turn, KI } from './states.js';
 import { portal } from './extras.js';
 import * as R from './rules.js';
@@ -9,8 +9,7 @@ const hyp = Math.hypot;
 
 export function spawnBoss(sim, kind, lap) {
   const B = R.BOSSES[kind], n = Math.max(1, sim.active().length);
-  const a = Math.PI / 2 + 0.12, r = coastRadius(a) + 6;
-  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const { x, z } = sim.landing(Math.PI / 2 + 0.12);
   const hp = Math.round(B.hp * R.bossScale(n) * (1 + 0.9 * lap));
   const o = {
     id: 65001 + (sim.wave % 400), kind, lap, x, y: groundY(x, z), z, yaw: Math.PI, hp, max: hp, spd: B.spd, st: ST.move, t: 0, dur: 0, r: B.r, h: B.h, scale: B.scale,

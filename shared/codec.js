@@ -3,12 +3,14 @@
  * whole numbers; every listener is then sent only what changed since the last picture
  * they were given. A walking corpse costs about three bytes.
  */
-import { ST, FLAG, KI } from './states.js';
+import { ST, FLAG, KI, STATE } from './states.js';
 import { PHASES, GUNS, KINDS, BOSSES, TICK } from './rules.js';
 
 /** Raised whenever phones and servers of different age could no longer understand each other. */
-export const NET = 3;
-const PST = ['alive', 'down', 'dead'], BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5 };
+export const NET = 4;
+const PST = ['alive', 'down', 'dead'];
+/** What a survivor's hands are at; the number is what travels. */
+export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12 };
 const TAU = 6.283185307, cm = (v) => Math.max(-32767, Math.min(32767, Math.round(v * 100))) || 0;
 const ang = (a, n) => Math.round((((a / TAU) % 1) + 1) % 1 * n) % n;
 // rot in a limb as four bits: 0 none, 15 dead
@@ -16,7 +18,8 @@ const pack4 = (rot) => rot.reduce((a, v, i) => a | ((v >= 100 ? 15 : v > 0 ? 1 +
 const open4 = (n) => [0, 4, 8, 12].map((b) => { const v = (n >> b) & 15; return v === 15 ? 100 : v ? (v - 0.5) * 7.1 : 0; });
 
 // columns of a survivor and of a corpse, all whole numbers
-const P = { id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, fl: 6, gun: 7, hp: 8, armor: 9, state: 10, rev: 11, bleed: 12, busy: 13, held: 14, rot: 15 };
+// do: state, held and what the hands are at, in one byte; age: how long ago the last step was taken, in steps of 4 ms
+const P = { id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, fl: 6, gun: 7, hp: 8, armor: 9, do: 10, rev: 11, bleed: 12, rot: 13, age: 14 };
 const Z = { id: 0, x: 1, y: 2, z: 3, kind: 4, yaw: 5, st: 6, hp: 7, ex: 8 };
 
 /** The scene as whole numbers. n counts ticks. */
@@ -24,11 +27,12 @@ export function freeze(sim) {
   const t = sim.t, ps = [], zs = [];
   for (const p of sim.players.values()) {
     if (p.gone) continue;
-    ps.push([p.id, cm(p.x), cm(p.y), cm(p.z), ang(p.yaw, 65536), Math.max(-127, Math.min(127, Math.round(p.pitch * 80))) || 0, p.fl & 255, GUNS.indexOf(p.cur), Math.max(0, Math.ceil(p.hp)), Math.round(p.armor), PST.indexOf(p.state), Math.max(0, Math.min(255, Math.round(p.rev * 100))), Math.max(0, Math.min(255, Math.round(p.bleed * 5))), BUSY[p.busy?.k] ?? 0, p.held ? 1 : 0, pack4(p.rot)]);
+    ps.push([p.id, cm(p.x), cm(p.y), cm(p.z), ang(p.yaw, 65536), Math.max(-127, Math.min(127, Math.round(p.pitch * 80))) || 0, p.fl & 255, GUNS.indexOf(p.cur), Math.max(0, Math.ceil(p.hp)), Math.round(p.armor), PST.indexOf(p.state) | (p.held ? 4 : 0) | ((BUSY[p.busy?.k] ?? 0) << 3), Math.max(0, Math.min(255, Math.round(p.rev * 100))), Math.max(0, Math.min(255, Math.round(p.bleed * 5))), pack4(p.rot),
+      p.stepAt && !p.still ? Math.max(0, Math.min(255, Math.round((t - p.stepAt) * 250))) : 0]);
   }
   for (const z of sim.zs.values()) {
     const share = z.hp / z.max;
-    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), (z.st & 31) | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0), Math.max(0, Math.min(255, Math.ceil(share * 255))),
+    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), z.st | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0) | (z.helm ? FLAG.helm : 0) | (z.shield > 0 ? FLAG.shield : 0) | (z.sack ? FLAG.sack : 0) | (z.led > t ? FLAG.led : 0) | (z.guard && !z.awake ? 0 : FLAG.awake), Math.max(0, Math.min(255, Math.ceil(share * 255))),
       z.lap !== undefined ? Math.max(0, Math.round(share * 65535)) : Math.min(4095, Math.round(z.scale * 1000)) | (z.lost << 12)]);
   }
   return { n: Math.round(t * TICK), h: [Math.max(0, PHASES.indexOf(sim.phase)), sim.wave, Math.min(65535, Math.max(0, Math.round(sim.left * 10))), Math.round((sim.hour % 48) * 100), sim.queue.length + sim.zs.size], ps, zs, ts: sim.tshots.flat() };
@@ -37,10 +41,10 @@ export function freeze(sim) {
 /** The same scene in the terms the game draws with. */
 export function view(f) {
   const s = { n: f.n, t: f.n / TICK, phase: PHASES[f.h[0]], wave: f.h[1], left: f.h[2] / 10, hour: f.h[3] / 100, remain: f.h[4], players: [], zs: [], turrets: [] };
-  for (const p of f.ps) s.players.push({ id: p[P.id], x: p[P.x] / 100, y: p[P.y] / 100, z: p[P.z] / 100, yaw: (p[P.yaw] / 65536) * TAU, pitch: p[P.pitch] / 80, fl: p[P.fl], gun: GUNS[p[P.gun]], hp: p[P.hp], armor: p[P.armor], state: PST[p[P.state]], rev: p[P.rev] / 100, bleed: p[P.bleed] / 5, busy: p[P.busy], held: p[P.held], rot: open4(p[P.rot]) });
+  for (const p of f.ps) s.players.push({ id: p[P.id], x: p[P.x] / 100, y: p[P.y] / 100, z: p[P.z] / 100, yaw: (p[P.yaw] / 65536) * TAU, pitch: p[P.pitch] / 80, fl: p[P.fl], gun: GUNS[p[P.gun]], hp: p[P.hp], armor: p[P.armor], state: PST[p[P.do] & 3], rev: p[P.rev] / 100, bleed: p[P.bleed] / 5, busy: p[P.do] >> 3, held: (p[P.do] >> 2) & 1, rot: open4(p[P.rot]), age: p[P.age] / 250 });
   for (const z of f.zs) {
     const kind = KINDS[z[Z.kind]], boss = BOSSES[kind], ex = z[Z.ex];
-    s.zs.push({ id: z[Z.id], x: z[Z.x] / 100, y: z[Z.y] / 100, z: z[Z.z] / 100, kind, yaw: (z[Z.yaw] / 256) * TAU, st: z[Z.st] & 31, fl: z[Z.st] & 224, hp: z[Z.hp] / 255, ex: boss ? ex : ex & 4095, lost: boss ? 0 : ex >> 12 });
+    s.zs.push({ id: z[Z.id], x: z[Z.x] / 100, y: z[Z.y] / 100, z: z[Z.z] / 100, kind, yaw: (z[Z.yaw] / 256) * TAU, st: z[Z.st] & STATE, fl: z[Z.st] & ~STATE, hp: z[Z.hp] / 255, ex: boss ? ex : ex & 4095, lost: boss ? 0 : ex >> 12 });
   }
   for (let i = 0; i < f.ts.length; i += 2) s.turrets.push([f.ts[i], f.ts[i + 1]]);
   return s;
@@ -52,10 +56,10 @@ let o = 0;
 const w8 = (v) => { B[o++] = v; }, w16 = (v) => { V.setInt16(o, v > 32767 ? v - 65536 : v); o += 2; }, w32 = (v) => { V.setUint32(o, v); o += 4; };
 const HEAD = [w8, w16, w16, w16, w16];
 /** Survivor columns after the position, one mask bit each from bit 4 on. */
-const PCOL = [['yaw', 2], ['pitch', 1], ['fl', 1], ['gun', 1], ['hp', 1], ['armor', 1], ['state', 1], ['rev', 1], ['bleed', 1], ['busy', 1], ['held', 1], ['rot', 2]].map(([k, n]) => [P[k], n]);
+const PCOL = [['yaw', 2], ['pitch', 1], ['fl', 1], ['gun', 1], ['hp', 1], ['armor', 1], ['do', 1], ['rev', 1], ['bleed', 1], ['rot', 2], ['age', 1]].map(([k, n]) => [P[k], n]);
 const FULL = 1, STEP = 2;
 
-function whole(z) { w16(z[0]); w16(z[1]); w16(z[2]); w16(z[3]); for (let i = 4; i < 8; i++) w8(z[i]); w16(z[8]); }
+function whole(z) { w16(z[0]); w16(z[1]); w16(z[2]); w16(z[3]); w8(z[4]); w8(z[5]); w16(z[6]); w8(z[7]); w16(z[8]); }
 
 /** Bytes that turn picture a into picture f. Without an a, the whole of f. Returns null when nothing happened, unless told to say so. */
 export function pack(f, a = null, always = false) {
@@ -101,7 +105,7 @@ export function pack(f, a = null, always = false) {
       if (dx || dz) { if (dx >= -8 && dx < 8 && dz >= -8 && dz < 8) { k |= 1; w8(((dx + 8) << 4) | (dz + 8)); } else { k |= 2; w8(dx); w8(dz); } }
       if (dy) { k |= 4; w8(dy); }
       if (z[5] !== q[5]) { k |= 8; w8(z[5]); }
-      if (z[6] !== q[6]) { k |= 16; w8(z[6]); }
+      if (z[6] !== q[6]) { k |= 16; w16(z[6]); }
       if (z[7] !== q[7]) { k |= 32; w8(z[7]); }
       if (z[8] !== q[8]) { k |= 64; w16(z[8]); }
     }
@@ -135,14 +139,14 @@ export class Album {
     const m = u8(), h = a && kind === STEP ? a.h.slice() : [0, 1, 0, 0, 0], f = { n, h, ps: [], zs: [], ts: a?.ts ?? [] };
     for (let k = 0; k < 5; k++) if (m & (1 << k)) h[k] = k ? u16() : u8();
     for (let c = u8(); c > 0; c--) {
-      const id = u16(), k = u16(), q = a?.ps.find((r) => r[0] === id), p = q ? q.slice() : new Array(16).fill(0);
+      const id = u16(), k = u16(), q = a?.ps.find((r) => r[0] === id), p = q ? q.slice() : new Array(15).fill(0);
       p[0] = id;
       if (k & 1) { p[1] += i8(); p[3] += i8(); } else if (k & 2) { p[1] = i16(); p[3] = i16(); }
       if (k & 4) p[2] += i8(); else if (k & 8) p[2] = i16();
       PCOL.forEach(([col, w], b) => { if (k & (1 << (b + 4))) p[col] = w > 1 ? u16() : col === P.pitch ? i8() : u8(); });
       f.ps.push(p);
     }
-    const whole = () => [u16(), i16(), i16(), i16(), u8(), u8(), u8(), u8(), u16()];
+    const whole = () => [u16(), i16(), i16(), i16(), u8(), u8(), u16(), u8(), u16()];
     const out = new Set();
     for (let c = u8(); c > 0; c--) out.add(u8());
     if (kind === STEP) a.zs.forEach((q, j) => {
@@ -153,7 +157,7 @@ export class Album {
       if (k & 1) { const v = u8(); z[1] += (v >> 4) - 8; z[3] += (v & 15) - 8; } else if (k & 2) { z[1] += i8(); z[3] += i8(); }
       if (k & 4) z[2] += i8();
       if (k & 8) z[5] = u8();
-      if (k & 16) z[6] = u8();
+      if (k & 16) z[6] = u16();
       if (k & 32) z[7] = u8();
       if (k & 64) z[8] = u16();
       f.zs.push(z);

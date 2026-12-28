@@ -102,7 +102,7 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
     'POST /heal': async (q, res, req) => say(res, 200, { ok: true, n: board.heal(JSON.parse(await body(req, 65536)).rows) }),
     /** Open a camp from the copy a phone has kept. */
     'POST /camp': async (q, res, req) => {
-      const m = JSON.parse(await body(req, 262144)), s = readKeep(m?.text, m?.sig);
+      const m = JSON.parse(await body(req, 600000)), s = readKeep(m?.text, m?.sig);
       if (!s) return say(res, 422, { ok: false, why: 'This saved camp cannot be read.' });
       const r = lobby.reopen(s, m.uid, !!m.now);
       return r ? say(res, 200, { ok: true, code: r.code }) : say(res, 503, { ok: false, why: 'The server is full. Try again in a few minutes.' });
@@ -114,7 +114,7 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
     try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400).end(); return; }
     if (req.method === 'OPTIONS') { res.writeHead(204, { ...CORS, 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': 'content-type', 'access-control-max-age': '86400' }).end(); return; }
     const j = /^\/j\/([a-z]{4})\/?$/i.exec(u.pathname), f = api[`${req.method} ${u.pathname}`];
-    if (j) { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(invite(j[1].toUpperCase(), web.plays)); return; }
+    if (j) { res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(invite(j[1].toUpperCase(), web.game)); return; }
     if (!f) { give(req, res); return; }
     if (!asks.take(whose(req), u.pathname === '/health' ? 0.5 : 2)) { say(res, 429, { ok: false, why: 'Too many requests.' }); return; }
     try { await f(u.searchParams, res, req); } catch { if (!res.headersSent) say(res, 400, { ok: false }); }
@@ -184,7 +184,8 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
   }, step / 5);
   const beat = setInterval(() => { for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); } }, 10000);
 
-  web.plays = await stat(path.join(path.resolve(dist), 'index.html')).then(() => true, () => false); // does this server hand out the browser game too?
+  // does this server hand out the browser game too? If not, a signpost may say who does
+  web.game = await stat(path.join(path.resolve(dist), 'index.html')).then(() => '/', () => readFile(path.join(here, '..', 'where.json'), 'utf8').then((s) => String(JSON.parse(s).play ?? ''), () => ''));
   await new Promise((ok, no) => { web.once('error', no); web.listen(port, host, ok); });
   return {
     lobby, web, board, port: web.address().port,

@@ -9,7 +9,7 @@ export function plausible(run) {
   let most = 0, least = 0;
   for (let w = 1; w <= run.w + 1; w++) {
     const n = waveCount(w, 1);
-    most += n * 1.7 + 30 + (isBossWave(w) ? 60 : 0); // swarm nights, opened doors, a boss and his crew
+    most += n * 1.7 + 56 + (isBossWave(w) ? 60 : 0); // swarm nights, sleepers by day, opened doors, a boss and his crew
     if (w <= run.w) least += DUSK_LEN + DAWN_LEN + Math.min(20, n * 0.42);
   }
   // nobody holds a night without most of the dead going down

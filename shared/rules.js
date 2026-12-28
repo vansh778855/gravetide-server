@@ -34,6 +34,7 @@ export const BLASTS = {
   grenade: { dmg: 230, r: 5.2, core: 1.6, v: 15.5, g: 17, fuse: 2.1, contact: false, struct: 0 },
   molotov: { dmg: 30, r: 3.4, core: 1.5, v: 14, g: 17, fuse: 5, contact: true, burn: 7, dps: 42, struct: 0 },
   bomb: { dmg: 120, r: 3.8, core: 1.3, v: 15, g: 13, fuse: 6, contact: true, struct: 0 },
+  bottle: { dmg: 14, r: 2.6, core: 1.2, v: 13, g: 14, fuse: 5, contact: true, struct: 90, foe: true, fire: 5 },
   scrap: { dmg: 42, r: 3.4, core: 1.2, v: 19, g: 13, fuse: 6, contact: true, struct: 650, foe: true },
   spit: { dmg: 12, r: 1.5, core: 0.8, v: 13, g: 11, fuse: 5, contact: true, struct: 24, foe: true, pool: 2.6 },
   // sorcery: turn is how fast it bends toward its victim, in radians a second
@@ -50,6 +51,8 @@ export const GOODS = {
   armor: { name: 'Plate vest', price: 400, blurb: 'Soaks 60 % of damage. Bites rarely get through.' },
   grenade: { name: 'Frag grenade', price: 200, max: 6, blurb: 'Three-second argument winner.' },
   molotov: { name: 'Molotov', price: 180, max: 6, blurb: 'Seven seconds of burning ground.' },
+  axe: { name: 'Woodcutter\u2019s axe', price: 220, once: true, blurb: 'Fells a tree in half the blows, and bites deeper into the dead.' },
+  rod: { name: 'Fishing rod', price: 90, once: true, blurb: 'Stand by any water and cast. Fish is the best meal there is.' },
 };
 export const MATERIALS = {
   wood: { name: 'Timber', price: 100, n: 50, hp: 300, blurb: 'Cheap and quick. Splinters fast.' },
@@ -67,46 +70,62 @@ export const PIECES = {
   barricade: { name: 'Barricade', slot: 'E', cost: 6, hp: 0.55, note: 'Waist high. Jump it' },
   floor: { name: 'Floor', slot: 'F', cost: 8, hp: 0.7 },
   stairs: { name: 'Stairs', slot: 'C', cost: 12, hp: 0.8, turn: true },
-  spikes: { name: 'Spike trap', slot: 'C', fixed: { wood: 14 }, hp: 420, turn: true, note: 'Cuts and slows the dead' },
+  spikes: { name: 'Spike trap', slot: 'C', fixed: { wood: 16 }, hp: 260, turn: true, note: 'Slows the dead and cuts them. The clever ones learn to walk round it' },
   lamp: { name: 'Lamp post', slot: 'C', fixed: { wood: 5, metal: 2 }, hp: 160, turn: true, note: 'Lights the dark' },
-  aid: { name: 'Aid station', slot: 'C', fixed: { wood: 10, stone: 10 }, cash: 250, hp: 300, turn: true, max: 2, note: 'Heals survivors close by' },
+  aid: { name: 'Aid station', slot: 'C', fixed: { wood: 10, stone: 10 }, cash: 300, hp: 300, turn: true, dear: 0.8, note: 'Heals survivors close by' },
   turret: { name: 'Auto gun', slot: 'C', tower: true, fixed: { metal: 30, stone: 10 }, cash: 500, hp: 600, turn: true, note: 'Fast bullets, one target at a time' },
   flame: { name: 'Fire breather', slot: 'C', tower: true, fixed: { metal: 25, wood: 15 }, cash: 450, hp: 800, turn: true, note: 'Burns everything close in front of it' },
   frost: { name: 'Frost stone', slot: 'C', tower: true, fixed: { stone: 35, metal: 5 }, cash: 600, hp: 900, turn: true, note: 'Slows all of them, later freezes them' },
   harpoon: { name: 'Harpoon', slot: 'C', tower: true, fixed: { wood: 35, metal: 25 }, cash: 700, hp: 600, turn: true, note: 'Slow, far, goes through three. Best against brutes and bosses' },
   mortar: { name: 'Mortar', slot: 'C', tower: true, fixed: { metal: 35, stone: 25 }, cash: 900, hp: 700, turn: true, note: 'Shells crowds far away. Blind up close' },
   coil: { name: 'Storm coil', slot: 'C', tower: true, fixed: { metal: 55, stone: 10 }, cash: 1200, hp: 600, turn: true, note: 'Lightning that jumps from one to the next' },
+  // home: things to live with. ground: only on bare earth
+  plot: { name: 'Farm bed', slot: 'C', home: 'farm', fixed: { wood: 8 }, hp: 200, turn: true, ground: true, note: 'Plant a seed, water it, pull the weeds' },
+  barrel: { name: 'Rain barrel', slot: 'C', home: 'farm', fixed: { wood: 12, metal: 2 }, hp: 240, turn: true, note: 'Catches drinking water, faster in the rain' },
+  well: { name: 'Well', slot: 'C', home: 'farm', fixed: { stone: 45, wood: 10 }, hp: 900, turn: true, ground: true, note: 'Clean water that never runs dry' },
+  stove: { name: 'Stove', slot: 'C', home: 'home', fixed: { stone: 20, metal: 8 }, hp: 420, turn: true, note: 'Cooks twice as fast as the campfire' },
+  bed: { name: 'Bed', slot: 'C', home: 'home', fixed: { wood: 22 }, cash: 60, hp: 240, turn: true, note: 'Sleep to heal and rest. You come back here at dawn' },
+  cupboard: { name: 'Cupboard', slot: 'C', home: 'home', fixed: { wood: 16 }, hp: 240, turn: true, store: 60, note: 'Keeps food and seeds for everyone' },
+  chest: { name: 'Chest', slot: 'C', home: 'home', fixed: { wood: 14, metal: 4 }, hp: 420, turn: true, store: 40, note: 'Keeps anything you carry for everyone' },
+  table: { name: 'Table', slot: 'C', home: 'home', fixed: { wood: 14 }, hp: 200, turn: true, note: 'Eat here and every meal goes further' },
+  bench: { name: 'Workbench', slot: 'C', home: 'home', fixed: { wood: 24, metal: 8 }, hp: 320, turn: true, note: 'Make grenades, bandages and rounds from scrap' },
+  radio: { name: 'Radio', slot: 'C', home: 'home', fixed: { metal: 12, wood: 6 }, cash: 150, hp: 180, turn: true, note: 'Tells you what is coming tonight' },
 };
 
 // ------------------------------------------------------------------ towers --
 // every: seconds between shots; min: blind spot; cone: half angle of the flame; hits: how many one shot reaches;
 // heavy: multiplier against brutes and bosses; freeze: chance per pulse, by level
+// use: share of its ammunition one shot takes, in percent
 export const TOWERS = {
-  turret: { range: 20, every: 0.18, dmg: 14 },
-  flame: { range: 8, every: 0.2, dmg: 9, cone: 0.42, burn: 2 },
-  frost: { range: 8.5, every: 1.7, dmg: 9, slow: 2.1, freeze: [0, 0.12, 0.25, 0.4, 0.55] },
-  harpoon: { range: 30, every: 2.1, dmg: 200, hits: 3, pin: 1.1, heavy: 1.5 },
-  mortar: { range: 36, min: 8, every: 3.6, dmg: 120 },
-  coil: { range: 13, every: 1.3, dmg: 44, hits: 3 },
+  turret: { range: 17, every: 0.2, dmg: 6.5, use: 0.3 },
+  flame: { range: 7, every: 0.2, dmg: 4.2, cone: 0.4, burn: 0.9, use: 0.4 },
+  frost: { range: 7.5, every: 1.9, dmg: 3, slow: 1.5, freeze: [0, 0.05, 0.10, 0.16, 0.24], use: 1.5 },
+  harpoon: { range: 27, every: 2.7, dmg: 88, hits: 2, pin: 0.8, heavy: 1.6, use: 2.4 },
+  mortar: { range: 34, min: 9, every: 4.4, dmg: 52, use: 3.6 },
+  coil: { range: 11, every: 1.6, dmg: 19, hits: 2, use: 2 },
 };
 export const isTower = (t) => Object.hasOwn(TOWERS, t);
 export const TOWER_LEVELS = 5;
-const BITE = [1, 1.6, 2.5, 3.8, 5.6];
+const BITE = [1, 1.35, 1.75, 2.2, 2.75];
 export const towerDmg = (t, lv = 1) => TOWERS[t].dmg * BITE[lv - 1];
 export const towerRange = (t, lv = 1) => TOWERS[t].range * (1 + 0.06 * (lv - 1));
 export const towerHits = (t, lv = 1) => (TOWERS[t].hits ?? 1) + Math.floor(lv / 2) * (TOWERS[t].hits ? 1 : 0);
 /** Whom a tower shoots first. */
 export const AIMS = ['Nearest to it', 'Nearest to the fire', 'Strongest', 'Weakest'];
-/** How many towers a camp may have: more ground is won as the nights go by. */
-export const towerCap = (w) => Math.min(12, 4 + Math.floor((w - 1) / 3));
+/** Every tower already standing makes the next one dearer. */
+export const dearer = (t, n) => 1 + n * (PIECES[t].tower ? 0.35 : PIECES[t].dear ?? 0);
+/** Steel that fills an empty tower up again. */
+export const FEED = 6;
+export const feedCost = (p) => ({ metal: Math.max(1, Math.ceil((FEED * (100 - p.am)) / 100)) });
 /** What raising a tower to level lv costs. */
 export function towerPrice(t, lv) {
   const P = PIECES[t], k = [1, 0.9, 1.8, 3.2, 5.5][lv - 1], m = [1, 0.5, 0.8, 1.2, 1.8][lv - 1];
   return { ...Object.fromEntries(Object.entries(P.fixed).map(([a, n]) => [a, Math.ceil(n * m)])), cash: Math.round((P.cash * k) / 50) * 50 };
 }
-export function pieceCost(type, mat) {
+/** n: how many towers, or how many of this very thing, already stand. */
+export function pieceCost(type, mat, n = 0) {
   const p = PIECES[type];
-  return p.fixed ? { ...p.fixed, cash: p.cash ?? 0 } : { [mat]: p.cost, cash: 0 };
+  return p.fixed ? { ...p.fixed, cash: Math.round(((p.cash ?? 0) * dearer(type, n)) / 10) * 10 } : { [mat]: p.cost, cash: 0 };
 }
 export const pieceHp = (type, mat, lv = 1) => (PIECES[type].fixed ? Math.round(PIECES[type].hp * (1 + 0.45 * ((lv || 1) - 1))) : Math.round(PIECES[type].hp * MATERIALS[mat].hp));
 
@@ -115,8 +134,8 @@ export const pieceHp = (type, mat, lv = 1) => (PIECES[type].fixed ? Math.round(P
 // skull: share of its health the head can take (none: one bullet ends it)
 // dodge: chance to sidestep when someone draws a bead; vault: climbs windows and barricades
 export const ZOMBIES = {
-  walker: { name: 'Walker', model: 'walker', hp: 70, spd: [1.25, 1.8], dmg: 9, pay: 12, r: 0.36, h: 1.8, reach: 1.45, cd: 1.0, scale: [0.95, 1.05] },
-  fisher: { name: 'Fisherman', model: 'fisher', hp: 115, spd: [1.15, 1.5], dmg: 12, pay: 16, r: 0.4, h: 1.85, reach: 1.45, cd: 1.1, scale: [0.98, 1.08] },
+  walker: { name: 'Walker', model: 'walker', hp: 70, spd: [1.45, 2.25], dmg: 9, pay: 12, r: 0.36, h: 1.8, reach: 1.45, cd: 1.0, scale: [0.95, 1.05] },
+  fisher: { name: 'Fisherman', model: 'fisher', hp: 115, spd: [1.3, 1.8], dmg: 12, pay: 16, r: 0.4, h: 1.85, reach: 1.45, cd: 1.1, scale: [0.98, 1.08] },
   crawler: { name: 'Crawler', model: 'walker', hp: 48, spd: [0.85, 1.25], dmg: 8, pay: 10, r: 0.42, h: 0.7, reach: 1.35, cd: 1.0, scale: [0.95, 1.0], crawl: true },
   runner: { name: 'Runner', model: 'runner', hp: 56, spd: [4.2, 5.0], dmg: 8, pay: 18, r: 0.34, h: 1.75, reach: 1.45, cd: 0.8, scale: [0.94, 1.02], run: true, dodge: 0.4, vault: true, tip: 'Never stops running. Climbs through windows.' },
   spitter: { name: 'Spitter', model: 'spitter', hp: 92, spd: [1.3, 1.7], dmg: 12, pay: 24, r: 0.4, h: 1.75, reach: 1.4, cd: 3.4, scale: [1, 1.06], ranged: 13, keep: 6.5, tip: 'Throws acid from far away. Keep moving.' },
@@ -125,9 +144,17 @@ export const ZOMBIES = {
   grappler: { name: 'Grappler', model: 'grappler', hp: 290, spd: [1.5, 1.8], dmg: 17, pay: 60, r: 0.5, h: 2.05, reach: 1.7, cd: 1.3, scale: [1.08, 1.15], struct: 1.6, skull: 0.24, hook: 15, tip: 'Hooks you and reels you in. Shoot off the hook arm.' },
   hexer: { name: 'Hexer', model: 'hexer', hp: 160, spd: [1.9, 2.3], dmg: 14, pay: 65, r: 0.4, h: 2.0, reach: 1.7, cd: 2.4, scale: [1.02, 1.1], magic: 24, keep: 9, floats: true, tip: 'Shields the others and opens portals. Kill it first.' },
   bloater: { name: 'Bloater', model: 'bloater', hp: 190, spd: [1.25, 1.55], dmg: 10, pay: 28, r: 0.55, h: 1.85, reach: 1.5, cd: 1.2, scale: [1.05, 1.14], bursts: true, tip: 'Blows up when shot in the belly. Let it reach its friends first.' },
+  gunner: { name: 'Deserter', model: 'soldier', hp: 110, spd: [1.9, 2.3], dmg: 4.5, pay: 46, r: 0.36, h: 1.82, reach: 1.45, cd: 1.6, scale: [0.98, 1.04], rifle: 27, keep: 10.5, tip: 'A soldier who still remembers his rifle. Break his line of sight, or shoot off the gun arm.' },
+  bulwark: { name: 'Bulwark', model: 'soldier', hp: 230, spd: [1.4, 1.6], dmg: 17, pay: 58, r: 0.46, h: 1.9, reach: 1.65, cd: 1.3, scale: [1.08, 1.14], shield: 480, struct: 2, tip: 'Its shield stops bullets and the others walk behind it. Go round it, aim at the legs, or use fire.' },
+  alpha: { name: 'Alpha', model: 'alpha', hp: 430, spd: [2.5, 2.9], dmg: 19, pay: 120, r: 0.45, h: 2.0, reach: 1.75, cd: 1.1, scale: [1.16, 1.24], skull: 0.3, struct: 1.6, dodge: 0.45, leads: 18, leap: 7, tip: 'It thinks for all of them. Kill it and the pack falls apart.' },
+  digger: { name: 'Burrower', model: 'digger', hp: 135, spd: [1.7, 2.0], dmg: 13, pay: 40, r: 0.42, h: 1.5, reach: 1.55, cd: 1.0, scale: [1, 1.08], digs: true, tip: 'Walls mean nothing to it. Watch for earth that moves.' },
+  firebug: { name: 'Arsonist', model: 'fisher', hp: 115, spd: [1.7, 2.0], dmg: 12, pay: 42, r: 0.4, h: 1.85, reach: 1.45, cd: 4.2, scale: [0.98, 1.05], hurls: 14, keep: 7, char: true, tip: 'Throws fire at timber and at crops. Stone does not burn.' },
+  thief: { name: 'Scavenger', model: 'runner', hp: 64, spd: [4.5, 5.1], dmg: 5, pay: 55, r: 0.34, h: 1.72, reach: 1.4, cd: 0.9, scale: [0.92, 0.98], run: true, dodge: 0.55, vault: true, steals: true, tip: 'It wants your food, not you. Drop it before it gets away.' },
 };
+/** Kinds that carry something in their hands. */
+export const RIFLE = { shots: 3, gap: 0.13, aim: 1.05, reload: 2.6, bursts: 3 };
 /** The night on which each new horror is sure to show itself. */
-export const DEBUT = { 2: 'runner', 3: 'stalker', 4: 'spitter', 5: 'grappler', 6: 'bloater', 7: 'hexer', 8: 'brute' };
+export const DEBUT = { 2: ['runner'], 3: ['thief'], 4: ['spitter', 'stalker'], 5: ['gunner'], 6: ['alpha', 'bloater'], 7: ['grappler'], 8: ['bulwark'], 9: ['digger', 'hexer'], 11: ['brute'], 12: ['firebug'] };
 export const BURST = { dmg: 30, r: 4.2, dead: 210, struct: 240 };
 export const WARD = { share: 0.55, len: 9 };
 export const KINDS = [...Object.keys(ZOMBIES), 'captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
@@ -157,17 +184,17 @@ export const bossFor = (w) => BOSS_ORDER[(w / 10 - 1) % BOSS_ORDER.length];
 export const bossLap = (w) => Math.floor((w / 10 - 1) / BOSS_ORDER.length);
 
 // ------------------------------------------------------------------- waves --
-export const hpScale = (w) => 1 + 0.07 * (w - 1) + (w > 25 ? 0.05 * (w - 25) : 0);
-export const dmgScale = (w) => 1 + 0.022 * (w - 1);
-export const payScale = (w) => 1 + 0.08 * (w - 1);
-export const speedScale = (w) => 1 + Math.min(0.25, 0.007 * (w - 1));
+export const hpScale = (w) => 1 + 0.085 * (w - 1) + (w > 20 ? 0.07 * (w - 20) : 0);
+export const dmgScale = (w) => 1 + 0.032 * (w - 1);
+export const payScale = (w) => 1 + 0.07 * (w - 1);
+export const speedScale = (w) => 1 + Math.min(0.32, 0.013 * (w - 1));
 export const clearBonus = (w) => 150 + 50 * w;
 export const crowdScale = (n) => 1 + 0.6 * (n - 1);
 export const bossScale = (n) => 1 + 0.65 * (n - 1);
-export const MAX_ALIVE = 46;
+export const MAX_ALIVE = 48;
 
 export function waveCount(w, players) {
-  const n = Math.min(92, 8 + 2.7 * (w - 1)) * (isBossWave(w) ? 0.55 : 1);
+  const n = Math.min(100, 10 + 2.9 * (w - 1)) * (isBossWave(w) ? 0.55 : 1);
   return Math.round(n * crowdScale(players));
 }
 export function waveMix(w) {
@@ -175,14 +202,22 @@ export function waveMix(w) {
   if (w >= 2) m.push(['fisher', Math.min(4.6, 1.6 + w * 0.2)]);
   on('runner', 2, 4, 0.6);
   if (w >= 4) m.push(['crawler', 1.2]);
-  on('stalker', 3, 3, 0.34);
-  on('spitter', 4, 2.8, 0.45);
-  on('grappler', 5, 1.5, 0.2);
+  on('stalker', 4, 3, 0.3);
+  on('spitter', 4, 2.6, 0.38);
+  on('grappler', 7, 1.5, 0.2);
   on('bloater', 6, 2, 0.3);
-  on('hexer', 7, 1.2, 0.16);
-  on('brute', 7, 2, 0.24);
-  return m;
+  on('hexer', 9, 1.2, 0.18);
+  on('brute', 11, 2, 0.3);
+  on('thief', 3, 0.7, 0.16);
+  on('gunner', 5, 1.7, 0.22);
+  on('bulwark', 8, 1.6, 0.26);
+  on('digger', 9, 1.6, 0.3);
+  on('firebug', 12, 1.3, 0.26);
+  return m; // an alpha leads a pack; they are not drawn from the crowd
 }
+
+/** Leaders on a night, each with a pack of its own. */
+export const alphas = (w) => (w < 6 ? 0 : w < 13 ? 1 : w < 22 ? 2 : 3);
 
 // ------------------------------------------------------------ strange nights --
 /** Now and then the night itself is wrong. pay multiplies every kill. */
@@ -223,8 +258,12 @@ export function lame(rot) {
   const d = (rot ?? [0, 0, 0, 0]).map((v) => v >= 100), arms = d[0] + d[1], legs = d[2] + d[3];
   return { arms, legs, off: d, wrong: d[1], spread: [1, 1.5, 2.6][arms], reload: [1, 1.5, 2.2][arms], speed: [1, 0.66, 0.42][legs] };
 }
-export const reloadTime = (w, p) => WEAPONS[w].reload * [1, 0.7, 0.55][rank(p, 'hands')] * lame(p.rot).reload;
-export const pace = (p) => (1 + 0.12 * rank(p, 'boots')) * lame(p.rot).speed;
+export const reloadTime = (w, p) => WEAPONS[w].reload * [1, 0.7, 0.55][rank(p, 'hands')] * lame(p.rot).reload * (p.boon?.rested ? 0.85 : 1);
+export const pace = (p) => (1 + 0.12 * rank(p, 'boots')) * lame(p.rot).speed * (p.boon?.rested ? 1.05 : 1);
+/** Health a survivor can have. */
+export const maxHp = (p) => (p?.boon?.hearty ? 125 : 100);
+/** Too thirsty to run? */
+export const parched = (p) => (p.water ?? 100) < 12;
 /** Nightly job for everyone: [text, how many on wave w]. */
 export const BOUNTIES = {
   heads: ['headshot kills', (w) => 3 + Math.floor(w * 0.5)],
@@ -241,14 +280,77 @@ export const ROT = { first: 10, again: 12, rate: 0.62, day: 0.5, chance: 0.55, a
 
 // ------------------------------------------------------------- time of day --
 export const PHASES = ['lobby', 'day', 'dusk', 'night', 'dawn', 'over'];
-export const DAY_LEN = 110;
-export const FIRST_DAY = 170;
+export const DAY_LEN = 150;
+export const FIRST_DAY = 210;
 export const DUSK_LEN = 12;
 export const DAWN_LEN = 9;
 
 export const PLAYER = { hp: 100, r: 0.34, h: 1.8, walk: 3.6, run: 5.9, jump: 5.4, grav: 15, bleed: 26, revive: 3, reviveHp: 45, selfHeal: 3.2, medHeal: 70, armorMax: 100, armorTake: 0.6 };
 /** Bits a client reports about its own survivor, passed on to the others. */
 export const PF = { ads: 1, sprint: 2, air: 4, ready: 8, build: 16, light: 32 };
-export const START = { money: 500, wood: 60, stone: 0, metal: 0 };
-export const KIT = { medkit: 1, serum: 1, grenade: 1, molotov: 0 };
+export const START = { money: 450, wood: 50, stone: 0, metal: 0 };
+export const KIT = { medkit: 1, serum: 1, grenade: 1, molotov: 0, axe: 0, rod: 0 };
+
+// --------------------------------------------------------- hunger and thirst --
+/** Percent lost each second, more when running; below `low` it is felt, at nothing it hurts. */
+export const NEED = { food: 0.155, water: 0.215, run: 1.35, low: 25, hurt: 0.7, floor: 12, start: 85, dawn: 45 };
+/** What grows in a farm bed. seed: price; n: how many it gives; grow: seconds when watered. */
+export const CROPS = {
+  carrot: { name: 'Carrot', seed: 12, n: 3, grow: 100, raw: 9 },
+  wheat: { name: 'Wheat', seed: 14, n: 4, grow: 130, raw: 0 },
+  potato: { name: 'Potato', seed: 18, n: 3, grow: 150, raw: 0 },
+  corn: { name: 'Corn', seed: 20, n: 3, grow: 170, raw: 6 },
+  tomato: { name: 'Tomato', seed: 26, n: 4, grow: 190, raw: 11 },
+  pumpkin: { name: 'Pumpkin', seed: 45, n: 2, grow: 270, raw: 0 },
+};
+/** Water lasts this long in the soil; dry earth grows at `dry` of the speed, weeds take half of it. */
+export const SOIL = { wet: 95, dry: 0.3, weed: 0.45, every: 85 };
+/** Everything that can be cooked. boon: what a full belly does for the next while. */
+export const DISHES = {
+  corncob: { name: 'Roast corn', need: { corn: 1 }, food: 26 },
+  jacket: { name: 'Baked potato', need: { potato: 1 }, food: 30 },
+  bread: { name: 'Bread', need: { wheat: 2 }, food: 40 },
+  grilled: { name: 'Grilled fish', need: { fish: 1 }, food: 42, boon: 'keen' },
+  stew: { name: 'Camp stew', need: { potato: 1, carrot: 1, tomato: 1 }, food: 75, water: 15, boon: 'hearty' },
+  soup: { name: 'Pumpkin soup', need: { pumpkin: 1, carrot: 1 }, food: 62, water: 40, boon: 'warm' },
+  pie: { name: 'Fisher\u2019s pie', need: { fish: 1, potato: 1, wheat: 1 }, food: 95, boon: 'strong' },
+};
+export const BOONS = {
+  keen: { name: 'Steady hands', blurb: 'Shots fly a quarter straighter', len: 240 },
+  hearty: { name: 'Hearty', blurb: '25 more health', len: 280 },
+  warm: { name: 'Warm inside', blurb: 'Wounds close by themselves', len: 240 },
+  strong: { name: 'Strong', blurb: '15 % more damage', len: 280 },
+  rested: { name: 'Rested', blurb: 'Reload faster, move a little quicker', len: 260 },
+};
+/** Things that need no fire. */
+export const LARDER = {
+  beans: { name: 'Tin of beans', price: 45, food: 36 },
+  water: { name: 'Water bottle', price: 25, water: 45 },
+};
+export const BAG_MAX = 15;
+export const itemName = (k) => (k.startsWith('s_') ? `${CROPS[k.slice(2)].name} seeds` : (CROPS[k] ?? DISHES[k] ?? LARDER[k] ?? GOODS[k])?.name ?? (k === 'fish' ? 'Fresh fish' : k));
+export const isItem = (k) => k === 'fish' || Object.hasOwn(CROPS, k) || Object.hasOwn(DISHES, k) || Object.hasOwn(LARDER, k) || (k.startsWith('s_') && Object.hasOwn(CROPS, k.slice(2)));
+/** What one of these does when it is eaten or drunk; null when it cannot be. */
+export function meal(k) {
+  if (DISHES[k]) return DISHES[k];
+  if (LARDER[k]) return LARDER[k];
+  return CROPS[k]?.raw ? { food: CROPS[k].raw } : null;
+}
+export const BAG = { beans: 1, water: 2, s_carrot: 2, s_wheat: 2 };
+/** seconds of cooking; the needle has to be stopped in the green. */
+export const COOK = { fire: 5, stove: 2.6 };
+/** Rain fills a barrel; so does patience. */
+export const BARREL = { full: 6, every: 34, rain: 6 };
+/** What a workbench makes. */
+export const CRAFT = {
+  rounds: { name: 'A box of rounds', need: { metal: 8 }, blurb: 'For the gun in your hands' },
+  molotov: { name: 'Molotov', need: { wood: 10, stone: 4 }, blurb: 'Seven seconds of burning ground' },
+  grenade: { name: 'Frag grenade', need: { metal: 12, stone: 5 }, blurb: 'Three-second argument winner' },
+  medkit: { name: 'Bandages', need: { wood: 6 }, bag: { wheat: 2, water: 1 }, blurb: 'As good as a medkit' },
+};
+/** Bare hands and patience. hits: blows to fell a tree or empty a rock for the day. */
+export const GATHER = { tree: 6, wood: 10, rock: 8, stone: 2 };
+export const FISHING = { wait: [2.5, 7], bite: 0.95, fish: 0.86 };
+/** Rain, by night and by day: 0 dry .. 1 storm. The sky and the crops ask the same question. */
+export const rainOn = (w, dark, omen) => (omen && dark ? 0 : dark && isBossWave(w) ? 1 : w % 10 === 6 ? 0.85 : w % 10 === 3 ? 0.35 : 0);
 export const COLORS = [0x3f7fd0, 0xd0662f, 0x4aa35a, 0xb9a23a];

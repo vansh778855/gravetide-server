@@ -5,8 +5,11 @@
  * nothing in them is believed before it has been checked.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { Build } from '../shared/build.js';
+import { BN, Build, MOST_PIECES } from '../shared/build.js';
 import * as R from '../shared/rules.js';
+import { buildWorld } from '../shared/island.js';
+import { NOTHING } from '../shared/lore.js';
+import { STOWED } from '../shared/home.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
 
 /** Signs what the server hands out. The same after a restart when the host gives it something steady to hold on to. */
@@ -27,13 +30,36 @@ export const cleanName = (s) => {
 };
 
 // ------------------------------------------------------------------ writing --
-const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim'];
-export const flat = (p) => F.map((k) => p[k] ?? 0);
+const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim', 'id', 'b', 'am'];
+/** What a piece holds: a farm bed its crop, a barrel its water, a cupboard its shelves. */
+const held = (p) => (p.t === 'plot' ? [p.crop ?? '', p.g ?? 0, p.wet ?? 0, p.weed ?? 0, p.wt ?? 60] : p.t === 'barrel' ? p.n ?? 0 : p.store ?? 0);
+export const flat = (p) => [...F.map((k) => p[k] ?? 0), held(p)];
 
 // ------------------------------------------------------------------ reading --
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 const int = (v, a, b, d = a) => (Number.isFinite(v) ? Math.min(b, Math.max(a, Math.round(v))) : d);
 const each = (table, o, f) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k]) => own(table, k)).map(([k, v]) => [k, f(v, k)]));
+
+/** Food, seeds and bottles, no more of each than a bag takes. */
+const larder = (o, most) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k]) => R.isItem(k)).map(([k, v]) => [k, int(v, 0, most)]).filter(([, n]) => n > 0));
+
+function readHeld(n, q) {
+  const P = R.PIECES[n.t];
+  if (n.t === 'plot') {
+    const a = Array.isArray(q) ? q : [];
+    n.crop = own(R.CROPS, a[0]) ? a[0] : '';
+    n.g = n.crop && Number.isFinite(a[1]) ? Math.min(1, Math.max(0, a[1])) : 0;
+    n.wet = int(a[2], 0, 100);
+    n.weed = n.crop && a[3] ? 1 : 0;
+    n.wt = int(a[4], 0, 600, 60);
+  } else if (n.t === 'barrel') n.n = int(q, 0, R.BARREL.full, 2);
+  else if (P.store) {
+    const all = { ...larder(q, P.store), ...(n.t === 'chest' ? Object.fromEntries(STOWED.map((k) => [k, int(q?.[k], 0, P.store)]).filter(([, v]) => v > 0)) : null) };
+    let room = P.store;
+    n.store = {};
+    for (const [k, v] of Object.entries(all)) { const c = Math.min(room, v); if (c) { n.store[k] = c; room -= c; } }
+  }
+}
 
 function readPlayer(q) {
   if (!q || typeof q !== 'object') return null;
@@ -45,30 +71,39 @@ function readPlayer(q) {
     kills: int(q.kills, 0, 1e6), heads: int(q.heads, 0, 1e6), dmg: int(q.dmg, 0, 1e10), earned: int(q.earned, 0, 1e9), downs: int(q.downs, 0, 1e5), built: int(q.built, 0, 1e6), nights: int(q.nights, 0, 9999),
     rot: [0, 1, 2, 3].map((i) => int(q.rot?.[i], 0, 100)), perks: each(R.PERKS, q.perks, (v) => int(v, 0, 2)),
     offer: Array.isArray(q.offer) ? q.offer.filter((k) => own(R.PERKS, k)).slice(0, 3) : null,
+    food: int(q.food, 0, 100, R.NEED.start), water: int(q.water, 0, 100, R.NEED.start), bag: q.bag ? larder(q.bag, R.BAG_MAX) : { ...R.BAG }, boon: each(R.BOONS, q.boon, (v, k) => int(v, 0, R.BOONS[k].len)), bed: int(q.bed, 0, 1e6),
   };
 }
 
-/** The camp in a copy, or null when it is not one. */
+/** A copy longer than this is not a camp. */
+export const MOST_TEXT = 420000;
+/** The camp in a copy, or null when it is not one. The third version knew no farms and no hunger. */
 export function readKeep(text, sig = '') {
-  if (typeof text !== 'string' || text.length > 200000) return null;
+  if (typeof text !== 'string' || text.length > MOST_TEXT) return null;
   let s;
   try { s = JSON.parse(text); } catch { return null; }
-  if (!s || s.v !== 3 || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
-  const b = new Build(), left = s.pieces.slice(0, 900).filter(Array.isArray).map((a) => Object.fromEntries(F.map((k, i) => [k, a[i]]))), pieces = [];
+  if (!s || (s.v !== 3 && s.v !== 4) || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
+  const b = new Build(), left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(F.map((k, i) => [k, a[i]])), has: a[F.length] })), pieces = [], ids = new Set();
   // storey by storey, floors before what stands on them, so that every piece finds its support
   const order = (p) => (p.L | 0) * 3 + (R.PIECES[p.t]?.slot === 'F' ? 0 : R.PIECES[p.t]?.slot === 'E' ? 1 : 2);
   left.filter((p) => own(R.PIECES, p.t)).sort((p, q) => order(p) - order(q)).forEach((p) => {
-    const P = R.PIECES[p.t], n = { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -12, 12), z: int(p.z, -12, 12), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0, by: int(p.by, 0, 9999) };
-    if (R.isTower(n.t)) { n.lv = int(p.lv, 1, R.TOWER_LEVELS); n.aim = int(p.aim, 0, R.AIMS.length - 1); }
+    const P = R.PIECES[p.t], n = { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -BN, BN), z: int(p.z, -BN, BN), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0, by: int(p.by, 0, 9999) };
+    if (R.isTower(n.t)) { n.lv = int(p.lv, 1, R.TOWER_LEVELS); n.aim = int(p.aim, 0, R.AIMS.length - 1); n.am = int(p.am, 0, 100, 100); }
     if (b.why(n.t, n.L, n.x, n.z, n.d)) return;
     n.max = int(p.max, 1, R.pieceHp(n.t, n.m, n.lv) * 2);
     n.hp = int(p.hp, 1, n.max);
+    const at = b.base(n.t, n.L, n.x, n.z, n.d);
+    n.b = int(p.b, at - 25, at + 25, at);
+    if (Number.isInteger(p.id) && p.id > 0 && p.id < 1e6 && !ids.has(p.id)) ids.add(n.id = p.id);
+    readHeld(n, p.has);
     pieces.push(n);
     b.add({ ...n });
   });
   return {
     code: /^[A-HJ-NP-Z]{4}$/.test(s.code) ? s.code : '', open: false, clean: signed(text, sig) && s.clean !== false, crew: int(s.crew, 1, R.MAX_PLAYERS),
     wave: int(s.wave, 1, 9999), omen: own(R.OMENS, s.omen) ? s.omen : null, stock: { wood: 0, stone: 0, metal: 0, ...each(R.MATERIALS, s.stock, (v) => int(v, 0, 1e5)) },
+    age: int(s.age, 0, 1e8, int(s.wave, 1, 9999) * 120), chart: s.chart ? 1 : 0, lore: each(NOTHING(), s.lore, (v) => int(v, 0, 3)),
+    felled: (Array.isArray(s.felled) ? s.felled : []).slice(0, 5000).filter((f) => Array.isArray(f) && Number.isInteger(f[0]) && f[0] >= 0 && f[0] < buildWorld().trees.length).map(([i, w]) => [i, int(w, 0, 9999)]),
     pieces, players: s.players.slice(0, 12).map(readPlayer).filter(Boolean),
   };
 }

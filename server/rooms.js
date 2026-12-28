@@ -53,7 +53,7 @@ export class Room {
     const s = this.sim.saved;
     if (!s) return null;
     const here = s.players.filter((p) => this.members.has(p.id)).map(({ id, slot, ...q }) => ({ h: this.members.get(id).h, ...q })), faces = new Set(here.map((p) => p.h));
-    const text = JSON.stringify({ v: 3, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, omen: s.omen, stock: s.stock, pieces: s.pieces.map(flat), players: [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12) });
+    const text = JSON.stringify({ v: 4, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, pieces: s.pieces.map(flat), players: [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12) });
     return { text, sig: sign(text) };
   }
 

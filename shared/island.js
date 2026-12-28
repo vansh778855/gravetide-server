@@ -8,9 +8,9 @@ import { mulberry, fbm, vnoise, smooth, clamp, lerp } from './rng.js';
 export const SEED = 7;
 export const SEA = 0;
 export const CAMP_Y = 6;
-export const CAMP_R = 25; // buildable radius
+export const CAMP_R = 25; // the clearing round the fire, kept free of trees
 export const CELL = 3; // building grid
-export const HALF = 112; // world half extent
+export const HALF = 182; // world half extent
 export const FIRE = { x: 1.5, z: 1.5 }; // centre of cell (0,0)
 
 export const MARKET = { x: -31.5, z: 7, r: 10 };
@@ -19,16 +19,38 @@ export const STALL_BUILD = { x: -33.4, z: 13.2, yaw: Math.PI / 2 + 0.22 };
 export const LIGHTHOUSE = { x: 13, z: -70, yaw: 0.2 };
 export const PIER = { x: 9, z: 70.5, yaw: 0 };
 export const WRECK = { x: 55, z: 51, yaw: -0.75 };
+/** Places worth the walk. r: ground kept clear of trees; loot: where a chest may stand. */
+export const PLACES = [
+  { id: 'farm', name: 'Old farm', x: -98, z: 14, r: 15, y: 6.4, loot: [[-101.5, 9.5], [-90.5, 21]] },
+  { id: 'army', name: 'Soldiers\u2019 camp', x: 99, z: -20, r: 14, y: 5.8, loot: [[104.5, -24.5], [93, -13]] },
+  { id: 'graves', name: 'Graveyard', x: -92, z: -44, r: 13, y: 7.6, loot: [[-98, -49], [-86, -51]] },
+  { id: 'village', name: 'Fishing huts', x: -128, z: 1, r: 12, y: 3.4, loot: [[-131.5, -3.5], [-124, 8]] },
+  { id: 'relay', name: 'Radio mast', x: 66, z: -52, r: 9, y: 9.2, loot: [[70, -55.5]] },
+  { id: 'ruin', name: 'Stone ruin', x: 62, z: 6, r: 10, y: 6.8, loot: [[65, 9.5]] },
+  { id: 'wreck', name: 'Wreck', x: WRECK.x, z: WRECK.z, r: 0, loot: [[47.5, 46.5]] },
+  { id: 'light', name: 'Lighthouse', x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: 0, loot: [[18.4, -66]] },
+];
+/** Fresh water, level with the sea so that one surface serves both. */
+export const LAGOON = { x: -58, z: 45, r: 11 };
 
 const PATHS = [
   { w: 2.3, p: [[9, 72], [8, 60], [3, 47], [4, 35], [1, 24]] }, // beach to camp
   { w: 2.0, p: [[-22, 6], [-27, 7], [-30, 7]] }, // market
+  { w: 1.8, p: [[-40, 8], [-52, 14], [-68, 17], [-84, 14], [-98, 14]] }, // farm
+  { w: 1.5, p: [[-104, 12], [-114, 6], [-126, 1]] }, // huts
+  { w: 1.4, p: [[-96, 2], [-97, -16], [-92, -34]] }, // graveyard
+  { w: 1.7, p: [[44, 6], [58, -2], [74, -8], [90, -16], [99, -20]] }, // soldiers
+  { w: 1.4, p: [[74, -8], [73, -24], [68, -42], [66, -50]] }, // mast
+  { w: 1.3, p: [[-52, 14], [-55, 24], [-57, 33]] }, // lagoon
   { w: 1.7, p: [[4, -22], [9, -33], [3, -45], [9, -57], [13, -64]] }, // lighthouse
-  { w: 1.5, p: [[22, 8], [34, 15], [44, 30], [51, 42]] }, // wreck
+  { w: 1.5, p: [[22, 8], [34, 12], [44, 30], [51, 42]] }, // wreck
+  { w: 1.6, p: [[34, 12], [44, 6]] },
 ];
 
+/** A long arm of land pointing one way. */
+const arm = (a, c, w) => { let d = (a - c) % 6.283185307; if (d > Math.PI) d -= 6.283185307; if (d < -Math.PI) d += 6.283185307; return Math.exp(-((d / w) ** 2)); };
 export function coastRadius(a) {
-  return 83 + 9 * Math.sin(a * 2 + 0.6) + 6 * Math.sin(a * 3 + 2) + 3.5 * Math.sin(a * 5 + 1) + 5 * vnoise(Math.cos(a) * 3.1 + 5, Math.sin(a) * 3.1, 3);
+  return 57 * arm(a, -0.2, 0.52) + 63 * arm(a, 3.08, 0.56) + 14 * arm(a, 2.35, 0.3) + 83 + 9 * Math.sin(a * 2 + 0.6) + 6 * Math.sin(a * 3 + 2) + 3.5 * Math.sin(a * 5 + 1) + 5 * vnoise(Math.cos(a) * 3.1 + 5, Math.sin(a) * 3.1, 3);
 }
 
 function segDist(px, pz, ax, az, bx, bz) {
@@ -75,7 +97,9 @@ function rawHeight(x, z) {
   // eastern knoll
   const ex = (x - 58) / 15, ez = (z + 14) / 17;
   h += Math.exp(-(ex * ex + ez * ez)) * 5 * smooth(3, 16, d);
-  return h;
+  // the sea floor drops away before the map ends
+  const e = Math.max(Math.abs(x), Math.abs(z)) - (HALF - 26);
+  return e > 0 ? h - e * 0.3 : h;
 }
 
 function flat(h, x, z, cx, cz, r0, r1, y) {
@@ -88,6 +112,9 @@ export function heightExact(x, z) {
   h = flat(h, x, z, MARKET.x, MARKET.z, 9, 19, CAMP_Y);
   h = flat(h, x, z, 0, 0, 35, 47, CAMP_Y);
   h = flat(h, x, z, LIGHTHOUSE.x, LIGHTHOUSE.z, 5.2, 12, 14.6);
+  for (const p of PLACES) if (p.r) h = flat(h, x, z, p.x, p.z, p.r * 0.8, p.r * 1.9, p.y);
+  const q = Math.hypot(x - LAGOON.x, z - LAGOON.z) + 1.6 * vnoise(x * 0.16, z * 0.16, 71);
+  if (q < LAGOON.r * 2.1) h = lerp(-1.75, h, smooth(LAGOON.r * 0.55, LAGOON.r * 1.75, q));
   const p = pathMask(x, z);
   if (p > 0) h -= 0.10 * p;
   return h;
@@ -138,7 +165,7 @@ export function buildWorld() {
     props.push(o);
     return o;
   };
-  const circle = (x, z, r, y0, y1, k = 0) => circles.push({ x, z, r, y0, y1, k });
+  const circle = (x, z, r, y0, y1, k = 0, more = null) => circles.push({ x, z, r, y0, y1, k, ...more });
   const box = (x, z, hx, hz, yaw, y0, y1, k = 0) => boxes.push({ x, z, hx, hz, c: Math.cos(yaw), s: Math.sin(yaw), y0, y1, k });
   /** Box given in the local space of a placed prop. */
   const lbox = (o, lx, lz, hx, hz, y0, y1, k = 0) => {
@@ -196,8 +223,55 @@ export function buildWorld() {
   deco('barrel_r', 12, 72.6, 0, 0.34, 0.9);
   deco('crate_p', 5.4, 69.4, 0.7, 0.55, 0.8);
 
+  // a hut put together from the same planks the camp uses. c: cells wide and deep; gaps: walls that are missing
+  const hut = (cx, cz, yaw, w, d, m, gaps, roof = false) => {
+    const y = groundY(cx, cz), C = Math.cos(yaw), S = Math.sin(yaw), at = (lx, lz) => [cx + lx * C + lz * S, cz - lx * S + lz * C];
+    const side = (lx, lz, turn, i) => {
+      const t = gaps[i] ?? 'wall';
+      if (!t) return;
+      const [x, z] = at(lx, lz), o = put(`${t}_${m}`, x, z, yaw + turn, 1, y - 0.04);
+      if (t === 'door') { lbox(o, -1.09, 0, 0.41, 0.13, 0, 3); lbox(o, 1.09, 0, 0.41, 0.13, 0, 3); } else lbox(o, 0, 0, 1.5, t === 'barricade' ? 0.24 : 0.13, 0, t === 'barricade' ? 1 : 3);
+    };
+    let i = 0;
+    for (let a = 0; a < w; a++) { side((a - (w - 1) / 2) * 3, -d * 1.5, 0, i++); side((a - (w - 1) / 2) * 3, d * 1.5, Math.PI, i++); }
+    for (let b = 0; b < d; b++) { side(-w * 1.5, (b - (d - 1) / 2) * 3, Math.PI / 2, i++); side(w * 1.5, (b - (d - 1) / 2) * 3, -Math.PI / 2, i++); }
+    for (let a = 0; a < w; a++) for (let b = 0; b < d; b++) { const [x, z] = at((a - (w - 1) / 2) * 3, (b - (d - 1) / 2) * 3); put(`floor_${m === 'metal' ? 'wood' : m}`, x, z, yaw, 1, y + 0.03); if (roof) put(`floor_${m}`, x, z, yaw, 1, y + 2.98); }
+    return { at, y };
+  };
+  // the farm: a house without a roof, a shed, fences round what used to be fields
+  hut(-101, 9, 0.35, 2, 2, 'wood', { 0: 'window', 1: 'door', 3: 'barricade', 5: null, 6: 'window' });
+  hut(-91, 22, -0.5, 1, 1, 'wood', { 1: 'door' }, true);
+  for (const [x, z, y] of [[-108, 19, 1.4], [-107, 23, 1.2], [-104, 26, 0.3], [-100.6, 27, 0.2], [-97, 27.5, 0.1]]) put('fence', x, z, y);
+  deco('barrel_p', -96.6, 7.2, 0.4, 0.34, 0.9); deco('crate_p', -88.4, 19.4, 0.8, 0.55, 0.8); deco('signpost', -84, 11.6, 1.2, 0.12, 2);
+  // soldiers who thought they could hold a beach
+  for (const [x, z, y] of [[96.5, -26, 0.4], [102.6, -27, -0.2], [106.4, -20.5, -1.3]]) lbox(deco('tent', x, z, y, 0), 0, 0, 1.2, 1.5, 0, 1.6);
+  for (const [x, z, y] of [[90.5, -9.6, 0.3], [87.6, -11.6, 0.8], [98.4, -7.6, 0], [108.4, -13.5, -0.9]]) lbox(put('barricade_stone', x, z, y), 0, 0, 1.45, 0.24, 0, 1);
+  deco('lamp', 99.4, -16.4, 0.4, 0.12, 2.6); deco('barrel_r', 94.6, -17.8, 0, 0.34, 0.9); deco('barrel_r', 95.4, -18.4, 1, 0.34, 0.9);
+  for (const [x, z, y] of [[101.6, -18, 0.3], [102.8, -18.6, 1.2], [92.2, -22.4, 0.7]]) deco('crate_p', x, z, y, 0.55, 0.8);
+  // the graveyard gave the island its other name
+  for (let i = 0; i < 26; i++) {
+    const a = Math.floor(i / 7), b = i % 7, x = -92 + (b - 3) * 2.9 + (R() - 0.5) * 0.7, z = -47.5 + a * 3.6 + (R() - 0.5) * 0.6;
+    if (R() < 0.12) continue;
+    const o = put(R() < 0.55 ? 'grave1' : 'grave2', x, z, (R() - 0.5) * 0.5, 0.9 + R() * 0.25, groundY(x, z), { rz: (R() - 0.5) * 0.18 });
+    circle(o.x, o.z, 0.3, o.y - 0.5, o.y + 1);
+  }
+  for (const [x, z, y] of [[-102.5, -51, 1.5], [-102.8, -46, 1.6], [-81.8, -50, 1.5], [-81.6, -44.6, 1.6], [-97, -55, 0], [-88, -55.2, 0]]) put('fence', x, z, y);
+  deco('dead2', -100.4, -38.6, 1, 0.24, 6);
+  // huts by the western beach
+  hut(-131, -4, 0.15, 1, 1, 'wood', { 1: 'door', 2: 'window' }, true);
+  hut(-124.5, 6.5, 2.6, 2, 1, 'wood', { 1: 'door', 0: 'window', 4: null });
+  const rb2 = put('rowboat', -135.5, 7, 1.1, 1, groundY(-135.5, 7) - 0.02, { rz: 0.3 });
+  lbox(rb2, 0, 0, 0.7, 1.9, -1, 0.9);
+  deco('barrel_p', -127.4, -2.2, 0, 0.34, 0.9); deco('crate_p', -120.6, 3.4, 1, 0.55, 0.8);
+  // the mast on the knoll, and what is left of a chapel
+  const mast = put('mast', 66, -52, 0.4);
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) lbox(mast, a * 1.15, b * 1.15, 0.16, 0.16, -1, 9);
+  hut(71.5, -56, 0.4, 1, 1, 'metal', { 0: null, 2: 'window' }, true);
+  deco('barrel_r', 63, -48.4, 0, 0.34, 0.9);
+  hut(63, 7, 0.6, 2, 3, 'stone', { 0: 'window', 1: 'door', 3: null, 5: 'window', 6: 'barricade', 8: null, 9: 'window' });
+
   // driftwood
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i < 24; i++) {
     const a = R() * 6.283;
     const rr = coastRadius(a) - 3 - R() * 7;
     const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
@@ -206,7 +280,7 @@ export function buildWorld() {
   }
 
   const far = (x, z, o, d) => Math.hypot(x - o.x, z - o.z) > d;
-  const open = (x, z, pad) => Math.hypot(x, z) > CAMP_R + 6 + pad && far(x, z, MARKET, 11.5 + pad) && far(x, z, LIGHTHOUSE, 8.5 + pad) && far(x, z, WRECK, 11 + pad) && far(x, z, { x: 17, z: -25 }, 6.5) && far(x, z, { x: -14, z: 68 }, 3.4 + pad) && pathMask(x, z) < 0.05 && !(Math.abs(x - PIER.x) < 5 && z > 60);
+  const open = (x, z, pad) => Math.hypot(x, z) > CAMP_R + 6 + pad && far(x, z, MARKET, 11.5 + pad) && far(x, z, LIGHTHOUSE, 8.5 + pad) && far(x, z, WRECK, 11 + pad) && far(x, z, { x: 17, z: -25 }, 6.5) && far(x, z, { x: -14, z: 68 }, 3.4 + pad) && far(x, z, LAGOON, LAGOON.r * 0.9 + pad) && PLACES.every((p) => !p.r || far(x, z, p, p.r + pad)) && pathMask(x, z) < 0.05 && !(Math.abs(x - PIER.x) < 5 && z > 60);
 
   // big rocks: headland cliffs, points along the coast, a few inland
   const rock = (k, x, z, s, sink) => {
@@ -215,7 +289,7 @@ export function buildWorld() {
     rocks.push(o);
     const base = { rock1: 1.05, rock2: 0.85, rock3: 1.25, rock4: 0.8, cliff1: 2.4, cliff2: 2.9 }[k];
     const top = { rock1: 0.8, rock2: 1.15, rock3: 0.55, rock4: 0.7, cliff1: 3.2, cliff2: 2.2 }[k];
-    circle(x, z, base * s * 0.88, y - 3, y + top * s, 1);
+    circle(x, z, base * s * 0.88, y - 3, y + top * s, 1, { q: rocks.length - 1 });
   };
   for (let i = 0; i < 26; i++) {
     const a = -Math.PI / 2 + (R() - 0.5) * 2.1;
@@ -224,7 +298,7 @@ export function buildWorld() {
     if (!far(x, z, LIGHTHOUSE, 9)) continue;
     rock(R() < 0.5 ? 'cliff1' : 'cliff2', x, z, 0.75 + R() * 0.75, 0.9);
   }
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 96; i++) {
     const a = R() * 6.283;
     const rr = coastRadius(a) + 5 - R() * 11;
     const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
@@ -234,8 +308,8 @@ export function buildWorld() {
     rock(['rock1', 'rock2', 'rock3'][(R() * 3) | 0], x, z, 0.8 + R() * 1.4, 0.35);
     if (R() < 0.6) rock('rock4', x + (R() - 0.5) * 4, z + (R() - 0.5) * 4, 0.5 + R() * 0.7, 0.3);
   }
-  for (let i = 0; i < 40; i++) {
-    const a = R() * 6.283, rr = 34 + R() * 42;
+  for (let i = 0; i < 150; i++) {
+    const a = R() * 6.283, rr = 34 + R() * (coastRadius(a) - 42);
     const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
     if (groundY(x, z) < 1.5 || !open(x, z, 1.5) || vnoise(x * 0.06, z * 0.06, 88) < 0.1) continue;
     rock(['rock1', 'rock3', 'rock4', 'rock2'][(R() * 4) | 0], x, z, 0.6 + R() * 1.1, 0.35);
@@ -266,7 +340,7 @@ export function buildWorld() {
       const s = 0.82 + R() * 0.42;
       const rad = { p: 0.2, t: 0.34, d: 0.26 }[k[0]] * s;
       trees.push({ k, x, y: y - 0.05, z, s, r: R() * 6.283 });
-      circle(x, z, rad, y - 1, y + 6, 2);
+      circle(x, z, rad, y - 1, y + 6, 2, { t: trees.length - 1 });
       // undergrowth clusters
       const nb = inland > 0.4 ? 2 + (R() * 3) | 0 : R() < 0.5 ? 1 : 0;
       for (let i = 0; i < nb; i++) {
@@ -281,8 +355,8 @@ export function buildWorld() {
     }
   }
   // dune grass and clearing edges
-  for (let i = 0; i < 900; i++) {
-    const a = R() * 6.283, rr = 30 + R() * 66;
+  for (let i = 0; i < 2000; i++) {
+    const a = R() * 6.283, rr = 30 + R() * (coastRadius(a) - 26);
     const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
     const y = groundY(x, z);
     if (y < 1.25 || !open(x, z, -4.5)) continue;
@@ -315,6 +389,14 @@ function makeHash(circles, boxes) {
   return cells;
 }
 
+/**
+ * Trees that are no longer there. The island is shared by every camp on a server, so
+ * each camp says which of them it has cut down before it moves anybody.
+ */
+let FELL = null;
+export const useFelled = (set) => { FELL = set; };
+const cut = (o) => o.t !== undefined && FELL !== null && FELL.has(o.t);
+
 const NONE = [];
 export function collidersNear(x, z) {
   const i = Math.floor((x + HALF) / HC), j = Math.floor((z + HALF) / HC);
@@ -326,7 +408,7 @@ export function collidersNear(x, z) {
 export function pushStatic(p, r, y0, y1) {
   let hit = false;
   for (const o of collidersNear(p.x, p.z)) {
-    if (y1 < o.y0 || y0 > o.y1 - 0.05) continue;
+    if (y1 < o.y0 || y0 > o.y1 - 0.05 || cut(o)) continue;
     if (o.r !== undefined && o.hx === undefined) {
       const dx = p.x - o.x, dz = p.z - o.z;
       const m = o.r + r;
@@ -404,7 +486,7 @@ export function rayStatic(ox, oy, oz, dx, dy, dz, max) {
     if (c === last) continue;
     last = c;
     for (const o of c) {
-      if (seen.has(o)) continue;
+      if (seen.has(o) || cut(o)) continue;
       seen.add(o);
       const h = o.hx === undefined ? rayCyl(o, ox, oy, oz, dx, dy, dz) : rayBox(o, ox, oy, oz, dx, dy, dz);
       if (h > 0 && h < best) { best = h; kind = o.k === 2 ? 2 : o.k === 1 ? 3 : 4; }
@@ -447,3 +529,43 @@ export function rayBox(o, ox, oy, oz, dx, dy, dz) {
   }
   return t0 > 0 ? t0 : -1;
 }
+
+/** Trees standing within r of a point, by number. */
+export function treesNear(x, z, r) {
+  const W = world ?? buildWorld(), out = [];
+  for (const c of W.circles) if (c.t !== undefined && !cut(c) && Math.hypot(c.x - x, c.z - z) < r + c.r) out.push(c.t);
+  return out;
+}
+
+/** Trunks and rocks near a point that somebody could stand behind. */
+export function coverNear(x, z, r) {
+  const out = new Set();
+  for (let a = -r; a <= r; a += HC) for (let b = -r; b <= r; b += HC) for (const o of collidersNear(x + a, z + b)) if ((o.k === 1 || o.k === 2) && o.r > 0.15 && !cut(o)) out.add(o);
+  return out;
+}
+
+/** The rock a blade would strike from here, or null. */
+export function rockAhead(x, z, fx, fz) {
+  for (const o of collidersNear(x + fx, z + fz)) if (o.k === 1 && o.q !== undefined && Math.hypot(x + fx * 1.1 - o.x, z + fz * 1.1 - o.z) < o.r + 0.55) return o;
+  return null;
+}
+
+/** Rock, tree or prop in the way of something r wide? Trees can be asked to count or not. */
+export function inTheWay(x, z, r, y0, y1, trees = false) {
+  const seen = new Set();
+  for (const [a, b] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) for (const o of collidersNear(x + a, z + b)) {
+    if (seen.has(o)) continue;
+    seen.add(o);
+    if ((o.k === 2 && !trees) || cut(o) || y1 < o.y0 || y0 > o.y1) continue;
+    const d = o.hx === undefined ? Math.hypot(o.x - x, o.z - z) - o.r : Math.hypot(Math.max(0, Math.abs((x - o.x) * o.c - (z - o.z) * o.s) - o.hx), Math.max(0, Math.abs((x - o.x) * o.s + (z - o.z) * o.c) - o.hz));
+    if (d < r) return o;
+  }
+  return null;
+}
+
+/** Is there water to fish or drink from a couple of steps ahead? */
+export function waterAhead(x, z, yaw, far = 3) {
+  for (let d = 0.8; d <= far; d += 0.7) if (groundY(x + Math.sin(yaw) * d, z + Math.cos(yaw) * d) < -0.35) return true;
+  return deckY(x, z) > -50 && Math.abs(x + Math.sin(yaw) * 2 - PIER.x) > 1.4;
+}
+export const atLagoon = (x, z, pad = 5) => Math.hypot(x - LAGOON.x, z - LAGOON.z) < LAGOON.r + pad;

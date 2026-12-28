@@ -1,14 +1,14 @@
 /** What makes one night unlike the last: gifts at dawn, jobs, streaks, omens, doors and crates. */
-import { groundY, slopeAt, MARKET } from './island.js';
+import { groundY, slopeAt, MARKET, FIRE } from './island.js';
 import { ST } from './states.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot, f2 = (n) => +n.toFixed(2);
 
-/** Somewhere a body can stand, r0 to r1 from the fire and not in anyone's face. */
-export function spot(sim, r0, r1, away = 9) {
+/** Somewhere a body can stand, r0 to r1 from the fire (or from c) and not in anyone's face. */
+export function spot(sim, r0, r1, away = 9, c = FIRE) {
   for (let i = 0; i < 50; i++) {
-    const a = sim.rnd() * 6.283, r = r0 + sim.rnd() * (r1 - r0), x = Math.cos(a) * r, z = Math.sin(a) * r, y = groundY(x, z), n = sim.nav.id(x, 0, z);
+    const a = sim.rnd() * 6.283, r = r0 + sim.rnd() * (r1 - r0), x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r, y = groundY(x, z), n = sim.nav.id(x, -9, z);
     if (y < 0.6 || slopeAt(x, z) > 0.4 || n < 0 || sim.nav.cost[n] !== 10 || hyp(x - MARKET.x, z - MARKET.z) < 11 || sim.build.blocked(x, z, y)) continue;
     if ([...sim.players.values()].some((p) => hyp(p.x - x, p.z - z) < away)) continue;
     return { x, z };
@@ -84,7 +84,7 @@ export function portal(sim, x, z, kinds, hue = 'crimson', yaw = null) {
 /** A crate under a parachute, somewhere you would rather not walk to. */
 export function crate(sim) {
   if (sim.phase === 'over' || sim.phase === 'lobby') return;
-  const at = spot(sim, 23, 45, 14);
+  const at = spot(sim, 23, 48, 14, sim.heart());
   if (!at) return;
   const fall = 11, d = { id: 100000 + (sim.dropId = (sim.dropId ?? 0) + 1), k: 'crate', x: f2(at.x), y: f2(groundY(at.x, at.z)), z: f2(at.z), at: sim.t + fall, until: sim.t + 260 };
   sim.drops.set(d.id, d);
