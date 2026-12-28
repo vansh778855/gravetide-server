@@ -67,6 +67,7 @@ export class Sim {
     this.bounty = null;
     this.hunted = new Map();
     this.huntT = 0;
+    this.age = 0; // seconds this camp has been lived in
   }
 
   // -------------------------------------------------------------- players --
@@ -165,6 +166,7 @@ export class Sim {
 
   tick(dt) {
     this.t += dt;
+    this.age += dt;
     this.#phases(dt);
     this.#players(dt);
     this.#nav();
@@ -1043,6 +1045,9 @@ export class Sim {
         if (!ok3(m.p)) return;
         this.emit({ e: 'ping', id: p.id, p: m.p.map((n) => +n.toFixed(1)) }, null);
         return;
+      case 'dress':
+        if (!(p.dressed > this.t - 0.5)) { p.dressed = this.t; this.dress(p, goodLook(m.look), goodCoat(m.coat)); }
+        return;
       case 'say':
         if (Number.isInteger(m.i) && SAY[m.i] && !(p.said > this.t - 1.2)) { p.said = this.t; this.emit({ e: 'say', id: p.id, i: m.i }, null); }
         return;
@@ -1214,7 +1219,7 @@ export class Sim {
     const P = R.PIECES[o.t], c = R.pieceCost(o.t, o.m);
     if (m.k === 'aim') {
       if (!o.lv) return;
-      o.aim = (o.aim + 1) % R.AIMS.length;
+      o.aim = Number.isInteger(m.v) && R.AIMS[m.v] ? m.v : (o.aim + 1) % R.AIMS.length;
       o.at = o.look = 0;
       this.emit({ e: 'taim', id: o.id, v: o.aim }, null);
     } else if (m.k === 'sell') {
@@ -1309,7 +1314,7 @@ export class Sim {
   // ------------------------------------------------------------ save games --
   save() {
     return {
-      v: SAVE, wave: this.wave, omen: this.omen, stock: { ...this.stock },
+      v: SAVE, wave: this.wave, age: Math.round(this.age), omen: this.omen, stock: { ...this.stock },
       pieces: [...this.build.all()].map(slim),
       players: [...this.players.values()].map((p) => ({ id: p.id, slot: p.slot, ...this.pocket(p) })),
     };
@@ -1327,6 +1332,7 @@ export class Sim {
     this.reset();
     if (s) {
       this.wave = s.wave;
+      this.age = s.age ?? s.wave * 120;
       this.omen = s.omen ?? null;
       Object.assign(this.stock, s.stock);
       for (const q of s.pieces) this.build.add({ ...q });
