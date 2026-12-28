@@ -1,0 +1,1361 @@
+/**
+ * The authoritative game. Runs at 20 Hz on the server for co-op and inside the
+ * page for solo play; clients only ever see its snapshots and events.
+ */
+import { mulberry, clamp, lerp } from './rng.js';
+import { CAMP_Y, CAMP_R, FIRE, MARKET, STALL_GUNS, STALL_BUILD, HALF, coastRadius, groundY, slopeAt, pushStatic, buildWorld } from './island.js';
+import { fly, home } from './ballistics.js';
+import { Build, keyOf } from './build.js';
+import { Nav } from './nav.js';
+import * as R from './rules.js';
+import { goodLook, goodCoat, SAY } from './looks.js';
+import { work, worth } from './towers.js';
+import { ST, FLAG, KI, wrap, turn } from './states.js';
+import { bossThink, bossHurt, spawnBoss } from './boss.js';
+import { think, stun, letGo, cunning, go } from './brain.js';
+import { flesh, soak, maim, shred, infect, fester } from './wounds.js';
+import { spot, offer, pick, hire, tally, streak, portal, crate, unpack, chain } from './extras.js';
+
+const hyp = Math.hypot;
+/** What a new survivor owns on a given morning. */
+const kit = (wave) => ({
+  money: R.START.money + 260 * (wave - 1), guns: { pistol: 0 }, mag: { pistol: R.WEAPONS.pistol.mag }, res: {}, cur: 'pistol', goods: { ...R.KIT }, armor: 0,
+  kills: 0, heads: 0, dmg: 0, earned: 0, downs: 0, built: 0, nights: 0, rot: [0, 0, 0, 0], perks: {}, offer: null,
+});
+/** State that never outlives a moment. */
+const live = () => ({ hp: 100, state: 'alive', busy: null, bleed: 0, rev: 0, hurtAt: -99, fireAt: 0, meleeAt: 0, held: 0, fight: 0, aided: -9, zapAt: 0, winds: 0, streak: { n: 0, at: -99 }, due: [] });
+
+export class Sim {
+  /** emit(event, playerId|null) receives everything clients need to hear about. */
+  constructor({ seed = (Math.random() * 1e9) | 0, emit = () => {} } = {}) {
+    buildWorld();
+    this.rnd = mulberry(seed);
+    this.emit = emit;
+    this.t = 0;
+    this.nid = 1;
+    this.players = new Map();
+    this.reset();
+  }
+
+  reset() {
+    this.phase = 'lobby';
+    this.left = 0;
+    this.wave = 1;
+    this.hour = 9;
+    this.build = new Build();
+    this.build.cap = R.towerCap(1);
+    this.nav = new Nav(this.build);
+    this.navT = 0;
+    this.zs = new Map();
+    this.boss = null;
+    this.queue = [];
+    this.total = 0;
+    this.slain = 0;
+    this.projs = [];
+    this.pools = [];
+    this.later = [];
+    this.drops = new Map();
+    this.stock = { wood: R.START.wood, stone: R.START.stone, metal: R.START.metal };
+    this.dirty = new Set();
+    this.dirtyT = 0;
+    this.saved = null;
+    this.tshots = [];
+    this.tool = null; // the machine at work this instant
+    this.busyT = new Set(); // machines with new kills to report
+    this.calm = 0;
+    this.omen = null;
+    this.bounty = null;
+    this.hunted = new Map();
+    this.huntT = 0;
+  }
+
+  // -------------------------------------------------------------- players --
+  /** was: what they owned when they last sat at this fire. */
+  addPlayer(id, name, look = 0, was = null, coat = 'plain') {
+    const slot = [0, 1, 2, 3].find((s) => ![...this.players.values()].some((p) => p.slot === s)) ?? 0;
+    const p = { id, name, look: goodLook(look), coat: goodCoat(coat), slot, ready: false, gone: false, x: 0, y: CAMP_Y, z: 0, yaw: Math.PI, pitch: 0, vx: 0, vz: 0, fl: 0, seen: this.t, view: 0, lag: 0, ...kit(this.wave), ...live() };
+    if (was) Object.assign(p, belongings(was));
+    if (this.saved) this.saved.players.push({ id, slot, ...this.pocket(p) }); // so that another try finds them too
+    this.place(p);
+    this.players.set(id, p);
+    this.emit({ e: 'join', p: this.pub(p) }, null);
+    return p;
+  }
+
+  place(p) {
+    const a = 0.9 + p.slot * 1.35;
+    p.x = FIRE.x + Math.sin(a) * 3.4;
+    p.z = FIRE.z + Math.cos(a) * 3.4;
+    p.y = this.build.surface(p.x, p.z, CAMP_Y + 0.5);
+    p.yaw = a + Math.PI;
+    p.tele = true;
+    this.emit({ e: 'warp', id: p.id, x: p.x, y: p.y, z: p.z, yaw: p.yaw }, null);
+  }
+
+  removePlayer(id) {
+    this.players.delete(id);
+    this.emit({ e: 'leave', id }, null);
+  }
+
+  /** New clothes. */
+  dress(p, look, coat) {
+    if (p.look === look && p.coat === coat) return;
+    Object.assign(p, { look: goodLook(look), coat: goodCoat(coat) });
+    this.emit({ e: 'dress', id: p.id, look: p.look, coat: p.coat }, null);
+  }
+
+  pub(p) { return { id: p.id, name: p.name, look: p.look, coat: p.coat, nights: p.nights, slot: p.slot, kills: p.kills, heads: p.heads, money: p.money, downs: p.downs, ready: p.ready, state: p.state, gone: p.gone, dmg: Math.round(p.dmg), earned: p.earned, built: p.built }; }
+  inv(p) { return { e: 'inv', money: p.money, guns: p.guns, mag: p.mag, res: p.res, cur: p.cur, goods: p.goods, armor: Math.round(p.armor), hp: Math.round(p.hp), rot: p.rot.map(Math.round), perks: p.perks, offer: p.offer, stock: this.stock }; }
+  sendInv(p) { this.emit(this.inv(p), p.id); }
+  shareStock() { this.emit({ e: 'stock', s: this.stock }, null); }
+  active() { return [...this.players.values()].filter((p) => !p.gone); }
+  living() { return [...this.players.values()].filter((p) => !p.gone && p.state === 'alive'); }
+
+  /** Everything a client needs when it joins mid-game. */
+  full(id) {
+    return {
+      e: 'init', you: id, phase: this.phase, left: this.left, wave: this.wave, hour: this.hour, stock: this.stock,
+      players: [...this.players.values()].map((p) => this.pub(p)), pieces: [...this.build.all()].map(slim),
+      drops: [...this.drops.values()].map((d) => (d.at ? { ...d, fall: Math.max(0, d.at - this.t) } : d)), omen: this.omen, bounty: this.phase === 'night' ? this.bounty : null, pools: this.pools.map((q) => ({ ...q, left: q.until - this.t })),
+      boss: this.boss ? this.bossInfo() : null, inv: this.players.has(id) ? this.inv(this.players.get(id)) : null,
+    };
+  }
+
+  bossInfo() {
+    const b = R.BOSSES[this.boss.kind];
+    return { id: this.boss.id, kind: this.boss.kind, name: b.name, title: b.title, hint: b.hint, lap: this.boss.lap };
+  }
+
+  pay(p, n, why) {
+    n = Math.round(n * (n > 0 && PAID.has(why) ? 1 + 0.25 * R.rank(p, 'greed') : 1));
+    if (!n) return;
+    p.money += n;
+    p.earned += Math.max(0, n);
+    this.emit({ e: 'money', n, total: p.money, why }, p.id);
+  }
+
+  // --------------------------------------------------------------- phases --
+  start() {
+    if (this.phase !== 'lobby') return;
+    for (const p of this.players.values()) this.place(p);
+    if (this.saved) this.saved = this.save(); // a kept camp: now with its people in it
+    this.setPhase('day', this.saved ? R.DAY_LEN : R.FIRST_DAY);
+  }
+
+  /** Put a kept camp back on the island. Its people walk in afterwards. */
+  load(s) {
+    this.reset();
+    this.wave = s.wave;
+    this.omen = s.omen ?? null;
+    this.hour = 8;
+    Object.assign(this.stock, s.stock);
+    for (const q of s.pieces) this.build.add({ ...q });
+    this.build.cap = R.towerCap(this.wave);
+    this.saved = { ...this.save(), players: [] };
+  }
+
+  setPhase(ph, left) {
+    this.phase = ph;
+    this.left = left;
+    this.span = left;
+    this.h0 = this.hour;
+    for (const p of this.players.values()) p.ready = false;
+    this.emit({ e: 'phase', p: ph, left, wave: this.wave, boss: R.isBossWave(this.wave) ? R.bossFor(this.wave) : null, omen: this.omen }, null);
+  }
+
+  tick(dt) {
+    this.t += dt;
+    this.#phases(dt);
+    this.#players(dt);
+    this.#nav();
+    if (this.phase === 'night') this.#spawner(dt);
+    if ((this.huntT -= dt) <= 0) {
+      this.huntT = 0.5;
+      this.hunted.clear();
+      for (const z of this.zs.values()) if (z.aim) this.hunted.set(z.aim, (this.hunted.get(z.aim) ?? 0) + 1);
+    }
+    for (const z of this.zs.values()) {
+      if (z.lap !== undefined) bossThink(this, z, dt);
+      else think(this, z, dt);
+    }
+    this.#separate();
+    this.#projectiles(dt);
+    this.#pools(dt);
+    this.#traps(dt);
+    for (let i = this.later.length - 1; i >= 0; i--) {
+      if (this.later[i].at <= this.t) this.later.splice(i, 1)[0].fn();
+    }
+    this.dirtyT -= dt;
+    if (this.dirty.size && this.dirtyT <= 0) {
+      this.dirtyT = 0.25;
+      this.emit({ e: 'php', l: [...this.dirty].map((p) => [p.id, Math.ceil(p.hp)]) }, null);
+      this.dirty.clear();
+    }
+    if (this.busyT.size && (this.busyN = (this.busyN ?? 0) - dt) <= 0) {
+      this.busyN = 1.5;
+      this.emit({ e: 'tkill', l: [...this.busyT].map((p) => [p.id, p.kills]) }, null);
+      this.busyT.clear();
+    }
+  }
+
+  after(s, fn) { this.later.push({ at: this.t + s, fn }); }
+
+  #phases(dt) {
+    if (this.phase === 'lobby' || this.phase === 'over') return;
+    const u = this.span ? 1 - this.left / this.span : 0;
+    if (this.phase !== 'night' && !(this.hold && this.phase === 'day')) this.left -= dt;
+    if (this.phase === 'day') {
+      this.hour = lerp(8, 17.6, clamp(u, 0, 1));
+      const a = this.active();
+      if (this.left > 0.6 && a.length && a.every((p) => p.ready)) this.left = 0.5;
+      if (this.left <= 0) {
+        for (const p of this.players.values()) if (p.offer?.length) pick(this, p, p.offer[0], 1);
+        this.setPhase('dusk', R.DUSK_LEN);
+      }
+    } else if (this.phase === 'dusk') {
+      this.hour = lerp(this.h0, 20.4, clamp(u, 0, 1));
+      if (this.left <= 0) this.#night();
+    } else if (this.phase === 'night') {
+      const want = 20.4 + 7.9 * (this.total ? this.slain / this.total : 0);
+      this.hour += clamp(want - this.hour, 0, dt * 0.22);
+      if (!this.queue.length && !this.zs.size && this.t >= this.calm) this.#dawn();
+    } else if (this.phase === 'dawn') {
+      this.hour = lerp(this.h0, 32, clamp(u, 0, 1) ** 1.3);
+      if (this.left <= 0) {
+        this.wave++;
+        this.hour = 8;
+        this.build.cap = R.towerCap(this.wave);
+        this.omen = R.omenFor(this.wave, this.rnd());
+        this.saved = this.save();
+        this.emit({ e: 'saved' }, null);
+        this.setPhase('day', R.DAY_LEN);
+        this.crated = this.rnd() < 0.55;
+        if (this.crated) this.after(10 + this.rnd() * 20, () => { if (this.phase === 'day') crate(this); });
+      }
+    }
+  }
+
+  #night() {
+    const n = Math.max(1, this.active().length), w = this.wave;
+    const O = R.OMENS[this.omen], mix = R.waveMix(w);
+    if (O?.more) mix.push(O.more);
+    const count = Math.round(R.waveCount(w, n) * (O?.count ?? 1)), sum = mix.reduce((a, m) => a + m[1], 0);
+    this.queue = [];
+    for (let i = 0; i < count; i++) {
+      let r = this.rnd() * sum;
+      for (const [k, c] of mix) if ((r -= c) <= 0) { this.queue.push(k); break; }
+    }
+    // whoever is new tonight is sure to come, and early enough to be noticed
+    const debut = R.DEBUT[w];
+    if (debut) for (let i = 0; i < 2; i++) this.queue[this.queue.length - 3 - i * 4] = debut;
+    this.total = this.queue.length;
+    this.slain = 0;
+    hire(this);
+    for (const p of this.players.values()) p.winds = 0;
+    if (!this.crated && w > 1) this.after(18 + this.rnd() * 22, () => { if (this.phase === 'night') crate(this); });
+    // the dead come ashore on a few fronts; more of them as the nights go on
+    const S = Math.PI / 2;
+    this.fronts = [S + (this.rnd() - 0.5) * 0.5];
+    if (w >= 3) this.fronts.push(S + 1.4 + this.rnd() * 1.6);
+    if (w >= 5) this.fronts.push(S - 1.4 - this.rnd() * 1.6);
+    if (w >= 9) this.fronts.push(this.rnd() * 6.28);
+    this.spawnT = 1.2;
+    this.gap = clamp(44 / count, 0.42, 2.4);
+    this.setPhase('night', 0);
+    if (R.isBossWave(w)) {
+      this.total++;
+      this.after(3.5, () => { if (this.phase === 'night') spawnBoss(this, R.bossFor(w), R.bossLap(w)); });
+      this.bossDue = true;
+    }
+  }
+
+  #dawn() {
+    if (this.bossDue) return;
+    const bonus = R.clearBonus(this.wave);
+    for (const p of this.active()) {
+      if (p.state !== 'alive') { p.rot.fill(0); this.#raise(p, true); } // whoever dragged them home cleaned the wounds
+      p.hp = 100;
+      p.nights++;
+      this.pay(p, bonus, 'clear');
+      this.sendInv(p);
+    }
+    this.hour = Math.max(this.hour, 27.6);
+    this.setPhase('dawn', R.DAWN_LEN);
+    this.emit({ e: 'clear', wave: this.wave, bonus, players: this.active().map((p) => this.pub(p)) }, null);
+    this.bounty = null;
+    offer(this);
+  }
+
+  #over() {
+    if (this.phase === 'over') return;
+    this.setPhase('over', 0);
+    this.emit({ e: 'over', wave: this.wave, players: [...this.players.values()].map((p) => this.pub(p)), retry: !!this.saved }, null);
+  }
+
+  // ------------------------------------------------------------- spawning --
+  #spawner(dt) {
+    this.spawnT -= dt;
+    if (this.spawnT > 0 || !this.queue.length || this.zs.size >= R.MAX_ALIVE) return;
+    const n = this.wave > 6 && this.rnd() < 0.35 ? 3 : 1;
+    if (R.OMENS[this.omen]?.doors && this.rnd() < 0.45) {
+      const at = spot(this, 11, 21, 8);
+      if (at) {
+        const l = this.queue.splice(-Math.min(3, this.queue.length));
+        this.total -= l.length; // counted again as they step out
+        portal(this, at.x, at.z, l, 'crimson');
+        this.spawnT = this.gap * 2.6;
+        return;
+      }
+    }
+    for (let i = 0; i < n && this.queue.length && this.zs.size < R.MAX_ALIVE; i++) {
+      const kind = this.queue.pop();
+      const inland = kind !== 'brute' && this.wave > 1 && this.rnd() < 0.34;
+      const at = inland ? this.#grave() : this.#shore();
+      this.spawn(kind, at.x, at.z, inland);
+    }
+    this.spawnT = this.gap * (0.55 + this.rnd() * 0.9) * n;
+  }
+
+  #shore() {
+    const a = this.fronts[(this.rnd() * this.fronts.length) | 0] + (this.rnd() - 0.5) * 0.7;
+    const r = coastRadius(a) + 9 + this.rnd() * 6;
+    return { x: Math.cos(a) * r, z: Math.sin(a) * r };
+  }
+
+  #grave() {
+    for (let i = 0; i < 30; i++) {
+      const a = this.rnd() * 6.283, r = 35 + this.rnd() * 13;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (groundY(x, z) < 1 || slopeAt(x, z) > 0.6 || hyp(x - MARKET.x, z - MARKET.z) < 13) continue;
+      if ([...this.players.values()].some((p) => hyp(p.x - x, p.z - z) < 11)) continue;
+      const p = { x, z };
+      if (pushStatic(p, 0.6, groundY(x, z), groundY(x, z) + 1.5)) continue;
+      return p;
+    }
+    return this.#shore();
+  }
+
+  spawn(kind, x, z, rise = false, extra = {}) {
+    const K = R.ZOMBIES[kind], w = this.wave, O = R.OMENS[this.omen];
+    const sc = lerp(...K.scale, this.rnd());
+    const hp = Math.round(K.hp * R.hpScale(w) * (O?.hp ?? 1)), smart = this.rnd() < cunning(w);
+    const o = {
+      id: this.#id(), kind, x, y: groundY(x, z), z, yaw: Math.atan2(-x, -z), hp, max: hp, spd: lerp(...K.spd, this.rnd()) * R.speedScale(w) * (O?.speed ?? 1),
+      st: rise ? ST.rise : ST.move, t: 0, dur: rise ? 2.1 : 0, r: K.r, h: K.h, scale: sc, cd: 0.4, think: this.rnd() * 0.3, tx: 0, tz: 0, by: new Map(),
+      side: this.rnd() - 0.5, stuck: 0, slow: 0, burn: 0, look: (this.rnd() * 256) | 0, wall: null, vx: 0, vz: 0,
+      smart, wit: this.rnd(), orbit: this.rnd() < 0.5 ? -1 : 1, aim: 0, aimAt: 0, held: 0, rage: 0, dodgeAt: this.t + 1 + this.rnd() * 2, eyed: 0, scare: 0, flee: 0,
+      hookAt: this.t + 2 + this.rnd() * 3, blinkAt: 0, wardAt: this.t + 3 + this.rnd() * 5, raiseAt: this.t + 8 + this.rnd() * 8, raised: 0, rushAt: this.t + 5 + this.rnd() * 5, hard: 0, ...extra,
+    };
+    flesh(o, K);
+    this.zs.set(o.id, o);
+    this.emit({ e: 'spawn', id: o.id, k: KI[kind], x: +x.toFixed(2), z: +z.toFixed(2), rise: rise ? 1 : 0, look: o.look, s: +sc.toFixed(2) }, null);
+    return o;
+  }
+
+  #id() { this.nid = (this.nid % 65000) + 1; while (this.zs.has(this.nid)) this.nid = (this.nid % 65000) + 1; return this.nid; }
+
+  // ------------------------------------------------------------ the dead --
+  #nav() {
+    const N = this.nav;
+    if (N.busy) { N.step(9000); return; }
+    if (!this.zs.size || this.t < this.navT) return;
+    const goals = [];
+    for (const p of this.players.values()) {
+      if (p.gone || p.state === 'dead') continue;
+      const n = N.id(p.x, p.y, p.z), pen = p.state === 'down' ? 220 : 0;
+      goals.push([n, pen]);
+      if (p.y > CAMP_Y + 1.9) goals.push([N.id(p.x, 0, p.z), 160 + pen]);
+    }
+    if (!goals.length) return;
+    N.sync();
+    N.start(goals);
+    N.step(9000);
+    this.navT = this.t + 0.4;
+  }
+
+  nearest(x, y, z, max = 1e9, downToo = true) {
+    let b = null, bd = max;
+    for (const p of this.players.values()) {
+      if (p.gone || p.state === 'dead' || (p.state === 'down' && !downToo)) continue;
+      const d = hyp(p.x - x, (p.y - y) * 1.3, p.z - z) + (p.state === 'down' ? 5 : 0);
+      if (d < bd) { bd = d; b = p; }
+    }
+    this.nd = bd;
+    return b;
+  }
+
+  /** Steer along the flow field. Sets z.tx/tz and z.wall when a piece bars the way. */
+  steer(z) {
+    const N = this.nav, y = z.y;
+    z.wall = null;
+    let n = N.id(z.x, y, z.z);
+    const q = Q;
+    let m = N.next(n);
+    if (m < 0) return false;
+    if (N.nw) {
+      z.wall = this.between(n, m);
+      N.xz(m, q);
+      z.tx = q[0];
+      z.tz = q[1];
+      return true;
+    }
+    if (z.jam) { // wedged on a corner: one careful step at a time, then through whatever is in the way
+      N.xz(m, q);
+      z.tx = q[0];
+      z.tz = q[1];
+      if (z.jam > 1) z.wall = this.pieceNear(z, 0.8 + z.r);
+      if (z.jam > 3) { z.x = lerp(z.x, q[0], 0.4); z.z = lerp(z.z, q[1], 0.4); }
+      return true;
+    }
+    for (let i = 0; i < 2; i++) {
+      const k = N.next(m);
+      if (k < 0 || N.nw || N.level(k) !== N.level(n) || (Math.abs(z.x) < 32 && Math.abs(z.z) < 32 && this.build.size && i > 0)) break;
+      n = m;
+      m = k;
+    }
+    N.xz(m, q);
+    z.tx = q[0] + z.side * 0.9;
+    z.tz = q[1] + z.side * 0.7;
+    return true;
+  }
+
+  /** The piece standing between two neighbouring nav cells. */
+  between(a, b) {
+    const N = this.nav, p = N.xz(a, [0, 0]), q = N.xz(b, [0, 0]), L = N.level(a);
+    const mx = (p[0] + q[0]) / 2, mz = (p[1] + q[1]) / 2;
+    if (Math.abs(p[0] - q[0]) > 0.1) return this.build.get('E', L, Math.round(mx / 3), Math.floor(mz / 3), 1);
+    return this.build.get('E', L, Math.floor(mx / 3), Math.round(mz / 3), 0);
+  }
+
+  /** Move a body toward a point with collision. */
+  walk(z, tx, tz, sp, dt, rate = 5) {
+    const dx = tx - z.x, dz = tz - z.z, l = hyp(dx, dz);
+    if (l > 0.05) z.yaw = turn(z.yaw, Math.atan2(dx, dz), dt * rate);
+    const c = l > 0.05 ? Math.max(0.15, Math.cos(wrap(Math.atan2(dx, dz) - z.yaw))) : 0;
+    const mv = Math.min(sp * c * dt, l + 0.02);
+    const ox = z.x, oz = z.z;
+    P2.x = z.x + Math.sin(z.yaw) * mv;
+    P2.z = z.z + Math.cos(z.yaw) * mv;
+    pushStatic(P2, z.r, z.y, z.y + 1.2);
+    const touched = this.build.push(P2, z.r, z.y + 0.1, z.y + Math.min(z.h, 1.7), true);
+    P2.x = clamp(P2.x, -HALF + 2, HALF - 2);
+    P2.z = clamp(P2.z, -HALF + 2, HALF - 2);
+    z.x = P2.x;
+    z.z = P2.z;
+    const went = hyp(z.x - ox, z.z - oz);
+    z.vx = (z.x - ox) / dt;
+    z.vz = (z.z - oz) / dt;
+    if (sp > 0 && (z.lag = (z.lag ?? 0) + dt) > 1.3) {
+      const far = hyp(z.x - (z.lx ?? 1e9), z.z - z.lz);
+      z.jam = far < Math.min(0.45, sp * 0.35) ? (z.jam ?? 0) + 1 : 0;
+      z.lx = z.x;
+      z.lz = z.z;
+      z.lag = 0;
+    }
+    if (sp > 0 && went < sp * dt * 0.25) {
+      z.stuck += dt;
+      if (z.stuck > 0.5) {
+        if (touched && touched.t !== 'spikes') z.wall = touched;
+        else { z.side = this.rnd() - 0.5; z.yaw += (this.rnd() - 0.5) * 2.4; }
+        z.stuck = 0;
+      }
+    } else z.stuck = Math.max(0, z.stuck - dt);
+    this.fall(z, dt);
+  }
+
+  /** Move a body by a step, walls permitting. */
+  shove(z, dx, dz) {
+    P2.x = z.x + dx;
+    P2.z = z.z + dz;
+    pushStatic(P2, z.r, z.y, z.y + 1.2);
+    this.build.push(P2, z.r, z.y + 0.1, z.y + Math.min(z.h, 1.7), true);
+    z.x = clamp(P2.x, -HALF + 2, HALF - 2);
+    z.z = clamp(P2.z, -HALF + 2, HALF - 2);
+  }
+
+  fall(z, dt) {
+    const g = this.build.surface(z.x, z.z, z.y, 0.75);
+    if (g > z.y) z.y = Math.min(g, z.y + dt * 6);
+    else z.y = Math.max(g, z.y - dt * 9);
+  }
+
+  strike(z, prey, yaw, dur) {
+    z.st = ST.attack;
+    z.t = 0;
+    z.dur = dur;
+    z.did = false;
+    z.prey = prey;
+    z.yaw = yaw;
+  }
+
+  pieceNear(z, r) {
+    let b = null, bd = r;
+    for (const p of this.build.all()) {
+      if (p.t === 'spikes') continue;
+      const d = hyp(p.cx - z.x, p.cz - z.z) + Math.abs(p.cy - z.y) * 0.8;
+      if (d < bd + 1.5 && d - 1.5 < bd) { bd = d - 1.5; b = p; }
+    }
+    return b;
+  }
+
+  /** Throw a projectile so that it lands on a point. */
+  lob(kind, o, to, by, dmg) {
+    const B = R.BLASTS[kind], dx = to[0] - o[0], dz = to[2] - o[2], d = Math.max(0.5, hyp(dx, dz)), T = clamp(d / B.v, 0.35, 3.2);
+    const v = [dx / T, (to[1] - o[1]) / T + 0.5 * B.g * T, dz / T];
+    this.launch(kind, o, v, by, dmg);
+    return T;
+  }
+
+  /** Bodies do not overlap. */
+  #separate() {
+    const H = new Map();
+    for (const z of this.zs.values()) {
+      if (z.st === ST.gone) continue;
+      const k = (Math.floor(z.x / 1.6) + 200) * 512 + Math.floor(z.z / 1.6) + 200;
+      (H.get(k) ?? H.set(k, []).get(k)).push(z);
+    }
+    for (const [k, a] of H) {
+      for (const dk of [0, 1, 511, 512, 513]) {
+        const b = dk ? H.get(k + dk) : a;
+        if (!b) continue;
+        for (let i = 0; i < a.length; i++) for (let j = dk ? 0 : i + 1; j < b.length; j++) {
+          const p = a[i], q = b[j];
+          if (Math.abs(p.y - q.y) > 1.6) continue;
+          const dx = q.x - p.x, dz = q.z - p.z, m = (p.r + q.r) * 0.92, d2 = dx * dx + dz * dz;
+          if (d2 >= m * m) continue;
+          const d = Math.sqrt(d2) || 0.01, f = ((m - d) / d) * 0.5, wp = q.r ** 3 / (p.r ** 3 + q.r ** 3);
+          p.x -= dx * f * wp * 1.2; p.z -= dz * f * wp * 1.2;
+          q.x += dx * f * (1 - wp) * 1.2; q.z += dz * f * (1 - wp) * 1.2;
+        }
+      }
+    }
+    for (const p of this.players.values()) {
+      if (p.state !== 'alive') continue;
+      for (const z of this.zs.values()) {
+        const dx = z.x - p.x, dz = z.z - p.z, m = z.r + 0.3, d2 = dx * dx + dz * dz;
+        if (d2 >= m * m || Math.abs(z.y - p.y) > 1.5 || z.st === ST.gone) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        z.x = p.x + (dx / d) * m;
+        z.z = p.z + (dz / d) * m;
+      }
+    }
+  }
+
+  // --------------------------------------------------------------- damage --
+  /** Returns true when the blow kills. part says where it lands, rip how well the weapon takes limbs off. */
+  damage(z, n, by, how, head = false, dir = null, part = head ? 1 : 0, rip = 1) {
+    if (z.hp <= 0) return false;
+    const boss = z.lap !== undefined, K = R.ZOMBIES[z.kind], p = by ? this.players.get(by) : null;
+    this.soaked = false;
+    if (boss) n = bossHurt(this, z, n, head, how) * (part > 1 ? 0.8 : 1);
+    else {
+      const all = n;
+      n = soak(this, z, n);
+      this.soaked = n < all;
+      if (n <= 0) return false;
+      if (part) n = maim(this, z, n, part, p, dir, rip);
+    }
+    n = Math.min(n, z.hp);
+    z.hp -= n;
+    if (p) {
+      p.dmg += n;
+      z.by.set(by, (z.by.get(by) ?? 0) + n);
+    }
+    if (z.hp <= 0.01) {
+      // some of them only lie down
+      if (!boss && how === 'gun' && !head && z.smart && !z.feigned && !z.low && this.wave >= 5 && !K.heavy && !K.bursts && !K.hook && !K.magic && this.rnd() < 0.12) {
+        z.feigned = true;
+        z.hp = z.max * 0.3;
+        go(z, ST.feign, 3.5 + this.rnd() * 4);
+        return false;
+      }
+      z.hp = 0;
+      this.#kill(z, by, how, head, dir);
+      return true;
+    }
+    if (boss || how === 'spikes') return false;
+    if (how !== 'fire') {
+      if (z.st === ST.feign) go(z, ST.getup, 0.95);
+      else if (z.st === ST.prowl) go(z, ST.move);
+      z.held = -1;
+      if (!K.heavy && n > z.max * 0.6 && !z.low && !K.floats && !K.fours) stun(this, z, 0.55, ST.down);
+      else if (!K.heavy && n > z.max * 0.34) stun(this, z, 0.42);
+      if (dir && n > z.max * 0.2) this.push(z, dir, K.heavy ? 1.2 : 3.2);
+    }
+    return false;
+  }
+
+  /** Send a body sliding. */
+  push(z, dir, v) { const l = hyp(...dir) || 1; z.kick = [(dir[0] / l) * v, (dir[1] / l) * v]; }
+
+  /** A swollen one goes off, killed or not. */
+  burst(z, by = 0) {
+    if (z.popped) return;
+    z.popped = true;
+    const { x, y, z: q } = z, B = R.BURST, f = (n) => +n.toFixed(2);
+    if (z.hp > 0) this.damage(z, z.hp + (z.ward ?? 0) + 1, 0, 'burst');
+    this.emit({ e: 'fx', k: 'burst', x: f(x), y: f(y), z: f(q), r: B.r }, null);
+    for (const p of this.living()) this.fair(p, () => hyp(p.x - x, p.y - y, p.z - q) < B.r && this.build.clear(x, y + 1, q, p.x, p.y + 1.1, p.z), () => {
+      const d = hyp(p.x - x, p.y - y, p.z - q);
+      this.hurt(p, B.dmg * R.dmgScale(this.wave) * (1 - (d / B.r) * 0.6), { x, z: q, kind: 'bloater' }, 'burst');
+      this.emit({ e: 'knock', v: [((p.x - x) / (d || 1)) * 6, 3, ((p.z - q) / (d || 1)) * 6] }, p.id);
+    }, 0.1);
+    for (const o of [...this.zs.values()]) {
+      const d = hyp(o.x - x, o.y - y, o.z - q);
+      if (d > B.r + o.r || o.st === ST.gone) continue;
+      const n = B.dead * R.hpScale(this.wave) ** 0.8 * (1 - (d / (B.r + o.r)) * 0.6) * (R.ZOMBIES[o.kind]?.bursts ? 2 : 1), // one sets off the next
+        dir = [o.x - x, o.z - q], who = this.players.get(by);
+      if (!this.damage(o, n, by, 'blast', false, dir) && o.lap === undefined && !this.soaked) shred(this, o, n, dir, who);
+    }
+    this.smash(x, y + 1, q, B.r * 0.45, B.struct);
+    this.pool('acid', x, q, 1.9, 4.5, 6);
+  }
+
+  #kill(z, by, how, head, dir) {
+    if (z.hold || z.fly) letGo(this, z);
+    this.zs.delete(z.id);
+    this.slain++;
+    if (how === 'tower' && this.tool) { this.tool.kills++; this.busyT.add(this.tool); }
+    const boss = z.lap !== undefined, w = this.wave;
+    this.calm = Math.max(this.calm, this.t + (boss ? 6.5 : 1.2)); // let the last body fall before the sun comes up
+    this.emit({ e: 'kill', id: z.id, by: by ?? 0, how, head: head ? 1 : 0, d: dir ? [+dir[0].toFixed(2), +dir[1].toFixed(2)] : null, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2) }, null);
+    if (boss) {
+      const B = R.BOSSES[z.kind], pay = B.pay * R.payScale(w) * (1 + z.lap * 0.5);
+      this.boss = null;
+      this.bossDue = false;
+      const k = by && this.players.get(by);
+      if (k) { k.kills++; if (head) k.heads++; streak(this, k); }
+      for (const [i, q] of ['cash', 'med', 'cash', 'ammo'].entries()) this.#drop({ x: z.x + Math.cos(i * 1.6 + 0.4) * 1.9, y: z.y, z: z.z + Math.sin(i * 1.6 + 0.4) * 1.9 }, q);
+      for (const p of this.active()) {
+        this.pay(p, pay, 'boss');
+        for (const g of Object.keys(p.guns)) if (R.WEAPONS[g].ammo) p.res[g] = Math.max(p.res[g] ?? 0, R.WEAPONS[g].start);
+        if (p.state === 'down') this.#raise(p, false);
+        this.sendInv(p);
+      }
+      this.emit({ e: 'bossdead', kind: z.kind, pay: Math.round(pay) }, null);
+      return;
+    }
+    const K = R.ZOMBIES[z.kind], pay = K.pay * R.payScale(w) * (R.OMENS[this.omen]?.pay ?? 1);
+    const p = by && this.players.get(by);
+    if (K.bursts && !head && !z.popped) this.after(0.1 + this.rnd() * 0.1, () => this.burst(z, by));
+    if (p) {
+      p.kills++;
+      if (head) { p.heads++; tally(this, 'heads', p); } else if (how === 'melee') tally(this, 'blade', p);
+      if (how === 'blast' || how === 'fire' || how === 'storm') tally(this, 'blast', p);
+      if (how !== 'tower' && how !== 'spikes') streak(this, p);
+      if (R.rank(p, 'leech') && p.state === 'alive') p.hp = Math.min(100, p.hp + 3 * R.rank(p, 'leech'));
+      this.pay(p, pay * (head ? 1.3 : 1) * (how === 'tower' ? 0.6 : 1), head ? 'head' : 'kill');
+    }
+    for (const [id, n] of z.by) {
+      const q = this.players.get(id);
+      if (q && id !== by && n > z.max * 0.2) this.pay(q, pay * 0.4, 'assist');
+    }
+    if (how !== 'spikes' && this.rnd() < 0.065) this.#drop(z);
+  }
+
+  #drop(z, kind = null) {
+    const r = this.rnd(), k = kind ?? (r < 0.6 ? 'ammo' : r < 0.85 ? 'cash' : 'med');
+    const d = { id: 100000 + (this.dropId = (this.dropId ?? 0) + 1), k, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2), until: this.t + 40 };
+    if (d.y < -0.6) return;
+    this.drops.set(d.id, d);
+    this.emit({ e: 'drop', d }, null);
+  }
+
+  hurt(p, n, z = null, how = 'hit') {
+    if (p.state !== 'alive' || p.gone || this.phase === 'dawn' || this.phase === 'over') return;
+    n *= 0.8 ** R.rank(p, 'hide');
+    const limb = infect(this, p, z, how), a = Math.min(p.armor, n * R.PLAYER.armorTake);
+    p.armor -= a;
+    p.hp -= n - a;
+    p.hurtAt = this.t;
+    if (p.busy?.k === 'heal' || p.busy?.k === 'cure') p.busy = null;
+    this.emit({ e: 'hurt', id: p.id, n: Math.round(n), hp: Math.max(0, Math.round(p.hp)), ar: Math.round(p.armor), x: z ? +z.x.toFixed(1) : null, z: z ? +z.z.toFixed(1) : null, how, i: limb }, null);
+    const th = R.rank(p, 'thorns');
+    if (th && z?.id && z.hp > 0 && (how === 'hit' || how === 'maul' || how === 'choke')) {
+      this.damage(z, 28 * th * R.hpScale(this.wave) ** 0.7, p.id, 'thorns', false, [z.x - p.x, z.z - p.z]);
+      stun(this, z, 0.5);
+      if (z.hp > 0 && z.lap === undefined) this.push(z, [z.x - p.x, z.z - p.z], 5);
+      this.emit({ e: 'fx', k: 'thorns', x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) }, null);
+    }
+    if (p.hp <= 0) this.#down(p);
+  }
+
+  #down(p) {
+    if (p.winds < R.rank(p, 'wind')) { // not today
+      p.winds++;
+      p.hp = 50;
+      p.hurtAt = this.t;
+      for (const z of [...this.zs.values()]) if (z.lap === undefined && hyp(z.x - p.x, z.z - p.z) < 5) { stun(this, z, 0.9, ST.down); this.push(z, [z.x - p.x, z.z - p.z], 7); }
+      this.emit({ e: 'fx', k: 'wind', id: p.id, x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) }, null);
+      this.sendInv(p);
+      return;
+    }
+    p.hp = 0;
+    p.state = 'down';
+    p.bleed = R.PLAYER.bleed;
+    p.rev = 0;
+    p.busy = null;
+    p.downs++;
+    this.emit({ e: 'down', id: p.id, bleed: p.bleed }, null);
+    this.#check();
+  }
+
+  #check() {
+    // over when nobody stands and nobody can get back up
+    if (this.living().length) return;
+    if (this.active().some((p) => p.state === 'down' && p.goods.medkit > 0)) return;
+    this.after(1.6, () => { if (!this.living().length && !this.active().some((p) => p.state === 'down' && p.goods.medkit > 0)) this.#over(); });
+  }
+
+  #raise(p, home) {
+    p.state = 'alive';
+    p.hp = Math.max(p.hp, R.PLAYER.reviveHp);
+    p.bleed = 0;
+    p.rev = 0;
+    p.busy = null;
+    if (home) this.place(p);
+    this.emit({ e: 'up', id: p.id, hp: p.hp }, null);
+  }
+
+  /** Damage every survivor for whom test(p) is true, with an optional shove. */
+  area(test, n, z, knock = 0, up = 0, how = 'boss') {
+    const at = { x: z.x, z: z.z };
+    for (const p of this.living()) this.fair(p, test, () => {
+      this.hurt(p, n, z, how);
+      if (knock || up) {
+        const dx = p.x - at.x, dz = p.z - at.z, l = hyp(dx, dz) || 1;
+        this.emit({ e: 'knock', v: [(dx / l) * knock, up, (dz / l) * knock] }, p.id);
+      }
+    });
+  }
+
+  /**
+   * Whether a blow lands is judged at the moment its victim sees it land. Over the
+   * internet that is a little later than here, so the question waits for their answer.
+   * soon: seconds by which this kind of blow shows up ahead of the ordinary picture.
+   */
+  fair(p, test, hit, soon = 0) {
+    if (p.lag < 0.06) { if (test(p)) hit(p); return; }
+    p.due.push({ at: this.t - soon, by: this.t + Math.min(0.45, p.lag + 0.1), test, hit });
+  }
+
+  /** Answers that have come in, and questions nobody answered in time. */
+  #judge(p) {
+    for (let i = 0; i < p.due.length;) {
+      const q = p.due[i];
+      if (p.view < q.at && this.t < q.by) { i++; continue; }
+      p.due.splice(i, 1);
+      if (p.state === 'alive' && !p.gone && q.test(p)) q.hit(p);
+    }
+  }
+
+  tele(o) { this.emit({ e: 'tele', ...o }, null); }
+
+  // ------------------------------------------------------------ structures --
+  hitPiece(p, n, z) {
+    if (p.hp <= 0) return;
+    p.hp -= n;
+    if (p.hp > 0) { this.dirty.add(p); return; }
+    this.breakPiece(p, z ? [p.cx - z.x, p.cz - z.z] : null);
+  }
+
+  breakPiece(p, dir) {
+    this.build.remove(p);
+    this.dirty.delete(p);
+    const l = [p.id];
+    for (const f of this.build.fallen()) { l.push(f.id); this.dirty.delete(f); }
+    this.emit({ e: 'broke', l, d: dir ? [+dir[0].toFixed(1), +dir[1].toFixed(1)] : null }, null);
+    this.navT = 0;
+  }
+
+  /** Hurt pieces near a point. */
+  smash(x, y, z, r, n) {
+    for (const p of [...this.build.all()]) {
+      const d = hyp(p.cx - x, p.cz - z), v = Math.abs(p.cy + 1.2 - y);
+      if (d < r + 1.2 && v < r + 1.5) this.hitPiece(p, n * (d < r * 0.6 + 0.8 ? 1 : 0.5), { x, z });
+    }
+  }
+
+  #traps(dt) {
+    this.tshots.length = 0;
+    if (!this.build.size) return;
+    for (const p of this.build.all()) {
+      if (p.t === 'spikes') {
+        for (const z of this.zs.values()) {
+          if (Math.abs(z.x - p.cx) > 1.5 || Math.abs(z.z - p.cz) > 1.5 || Math.abs(z.y - p.cy) > 0.8 || z.st === ST.gone) continue;
+          z.slow = 0.25;
+          p.hp -= dt * (z.lap !== undefined ? 60 : 9);
+          this.dirty.add(p);
+          this.damage(z, 34 * dt * R.hpScale(this.wave) ** 0.6, p.by, 'spikes');
+        }
+        if (p.hp <= 0) this.breakPiece(p, null);
+      } else if (p.lv) work(this, p, dt);
+      else if (p.t === 'aid') {
+        for (const q of this.living()) {
+          if (hyp(q.x - p.cx, q.z - p.cz) > 3.4 || Math.abs(q.y - p.cy) > 1.5) continue;
+          q.aided = this.t + 0.3; // rot stands still here
+          if (q.hp < 100 && this.t - q.hurtAt > 2) q.hp = Math.min(100, q.hp + 7 * dt);
+        }
+      }
+    }
+  }
+
+  // ----------------------------------------------------------- projectiles --
+  launch(kind, o, v, by, dmg = null, prey = null) {
+    const B = R.BLASTS[kind];
+    const q = { id: (this.pid = (this.pid ?? 0) + 1), kind, x: o[0], y: o[1], z: o[2], vx: v[0], vy: v[1], vz: v[2], t: 0, by: B.foe ? 0 : by, src: B.foe ? by : null, dmg: dmg ?? B.dmg };
+    this.projs.push(q);
+    const f = (n) => +n.toFixed(2);
+    this.emit({ e: 'proj', id: q.id, k: kind, o: o.map(f), v: v.map(f), by: B.foe ? 0 : by, ...(prey ? { p: prey.id } : null) }, null);
+    q.prey = prey?.id ?? 0;
+    return q;
+  }
+
+  /** Sorcery that follows its victim. */
+  orb(kind, o, p, by, dmg) {
+    const v = [p.x - o[0], p.y + 1.1 - o[1], p.z - o[2]], l = hyp(...v) || 1, V = R.BLASTS[kind].v;
+    return this.launch(kind, o, v.map((n) => (n / l) * V), by, dmg, p);
+  }
+
+  #projectiles(dt) {
+    for (let i = this.projs.length - 1; i >= 0; i--) {
+      const q = this.projs[i], B = R.BLASTS[q.kind];
+      q.t += dt;
+      let done = q.t >= B.fuse, hit = null;
+      const n = 2, h = dt / n, prey = q.prey && this.players.get(q.prey);
+      for (let s = 0; s < n && !done; s++) {
+        if (prey && prey.state === 'alive' && !prey.gone) home(q, B, h, prey.x, prey.y + 1.1, prey.z);
+        const nrm = fly(q, B, h, this.build);
+        if (q.y < -0.4 && q.kind !== 'grenade') done = true;
+        if (B.contact) {
+          if (nrm) done = true;
+          else if (B.foe) { for (const p of this.living()) if (hyp(p.x - q.x, p.z - q.z) < 0.55 && q.y > p.y - 0.1 && q.y < p.y + 1.9) { done = true; hit = p; } }
+          else for (const z of this.zs.values()) if (z.st !== ST.gone && hyp(z.x - q.x, z.z - q.z) < z.r + 0.22 && q.y > z.y && q.y < z.y + z.h) { done = true; hit = z; }
+        }
+      }
+      if (done) {
+        this.projs.splice(i, 1);
+        this.#boom(q, hit);
+      }
+    }
+  }
+
+  #boom(q, hit) {
+    const B = R.BLASTS[q.kind], f = (n) => +n.toFixed(2);
+    this.emit({ e: 'boom', id: q.id, k: q.kind, x: f(q.x), y: f(q.y), z: f(q.z), r: B.r }, null);
+    if (B.foe) {
+      const src = q.src && q.src.hp > 0 ? q.src : { x: q.x, z: q.z };
+      for (const p of q.shot ? [] : this.living()) {
+        const d = () => (p === hit && p.lag < 0.06 ? 0 : hyp(p.x - q.x, p.y + 0.9 - q.y, p.z - q.z));
+        this.fair(p, () => d() < B.r + 0.4, () => this.hurt(p, q.dmg * (d() < B.core + 0.4 ? 1 : 0.55), src, q.kind), 0.1);
+      }
+      if (B.struct) this.smash(q.x, q.y, q.z, B.r * 0.6, B.struct);
+      if (B.pool) this.pool('acid', q.x, q.z, 1.5, B.pool, 7);
+      return;
+    }
+    const who = this.players.get(q.by), bang = q.tool ? 0 : R.rank(who, 'bang'), Rb = B.r * (1 + 0.2 * bang);
+    const lvl = q.kind === 'shell' ? who?.guns.launcher ?? 0 : 0, big = (1 + 0.25 * lvl) * (1 + 0.4 * bang), ws = R.hpScale(this.wave) ** (q.tool ? 0 : q.kind === 'shell' ? 0.25 : 0.7);
+    this.tool = q.tool ?? null;
+    for (const z of [...this.zs.values()]) {
+      const d = Math.max(0, hyp(z.x - q.x, z.y + z.h * 0.45 - q.y, z.z - q.z) - z.r);
+      if (d > Rb || z.st === ST.gone) continue;
+      const k = d < B.core ? 1 : 1 - ((d - B.core) / (Rb - B.core)) * 0.75, dir = [z.x - q.x, z.z - q.z];
+      if (q.kind === 'molotov') { z.burn = Math.max(z.burn, 3.5); z.burnBy = q.by; }
+      const n = q.dmg * big * ws * k * (z.lap !== undefined ? 0.75 : 1);
+      if (!this.damage(z, n, q.by, q.tool ? 'tower' : 'blast', false, dir) && z.lap === undefined && !this.soaked) { shred(this, z, n, dir, who); if (n > z.max * 0.2) this.push(z, dir, 6 * k); }
+    }
+    this.tool = null;
+    if (B.burn) this.pool('fire', q.x, q.z, Rb, B.burn, B.dps * (1 + 0.4 * bang), q.by);
+  }
+
+  pool(kind, x, z, r, len, dps, by = 0) {
+    const y = this.build.surface(x, z, groundY(x, z) + 0.6);
+    const q = { id: (this.pid = (this.pid ?? 0) + 1), kind, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), r, until: this.t + len, dps, by, nx: 0 };
+    this.pools.push(q);
+    this.emit({ e: 'pool', id: q.id, k: kind, x: q.x, y: q.y, z: q.z, r, len }, null);
+  }
+
+  #pools(dt) {
+    for (let i = this.pools.length - 1; i >= 0; i--) {
+      const q = this.pools[i];
+      if (this.t > q.until) { this.pools.splice(i, 1); continue; }
+      q.nx -= dt;
+      if (q.nx > 0) continue;
+      q.nx = 0.25;
+      if (q.kind === 'fire') {
+        for (const z of [...this.zs.values()]) if (hyp(z.x - q.x, z.z - q.z) < q.r + z.r && Math.abs(z.y - q.y) < 1.4 && z.st !== ST.gone) {
+          z.burn = Math.max(z.burn, 1.6);
+          z.burnBy = q.by;
+          this.damage(z, q.dps * 0.25 * R.hpScale(this.wave) ** 0.6, q.by, 'fire');
+        }
+      } else for (const p of this.living()) if (hyp(p.x - q.x, p.z - q.z) < q.r + 0.2 && Math.abs(p.y - q.y) < 0.9) this.hurt(p, q.dps * 0.25, null, 'acid');
+    }
+  }
+
+  // ------------------------------------------------------------ survivors --
+  #players(dt) {
+    for (const p of this.players.values()) {
+      if (p.gone) { p.due.length = 0; continue; }
+      if (p.due.length) this.#judge(p);
+      if (p.state === 'down') {
+        let help = null;
+        for (const q of this.living()) if (q.busy?.k === 'revive' && q.busy.id === p.id && hyp(q.x - p.x, q.z - p.z) < 2.6 && Math.abs(q.y - p.y) < 1.4) help = q;
+        if (help) {
+          p.rev += dt / R.PLAYER.revive;
+          if (p.rev >= 1) {
+            this.#raise(p, false);
+            help.busy = null;
+            this.pay(help, 60, 'revive');
+          }
+        } else if (p.busy?.k === 'self') {
+          p.rev += dt / R.PLAYER.selfHeal;
+          if (p.rev >= 1) { p.goods.medkit--; this.#raise(p, false); this.sendInv(p); }
+        } else {
+          p.rev = Math.max(0, p.rev - dt);
+          p.bleed -= dt;
+          if (p.bleed <= 0) {
+            p.state = 'dead';
+            this.emit({ e: 'died', id: p.id }, null);
+            this.#check();
+          }
+        }
+        continue;
+      }
+      if (p.state !== 'alive') continue;
+      if (p.busy?.k === 'heal' && this.t >= p.busy.at) {
+        p.busy = null;
+        p.goods.medkit--;
+        p.hp = Math.min(100, p.hp + R.PLAYER.medHeal);
+        this.sendInv(p);
+      }
+      if (p.busy?.k === 'cure' && this.t >= p.busy.at) {
+        p.busy = null;
+        p.goods.serum--;
+        p.rot = p.rot.map((v) => (v >= 100 ? 100 : 0));
+        this.emit({ e: 'cured', id: p.id }, null);
+        this.sendInv(p);
+      }
+      fester(this, p, dt);
+      if (p.busy?.k === 'reload' && this.t >= p.busy.at) this.#loaded(p, p.busy.w);
+      const calm = this.t - p.hurtAt;
+      if (p.hp < 100) {
+        const fire = hyp(p.x - FIRE.x, p.z - FIRE.z) < 5.5 && p.y < CAMP_Y + 2;
+        if (calm > 3 && fire) p.hp = Math.min(100, p.hp + 5 * dt);
+        else if (calm > 6 && p.hp < 55) p.hp = Math.min(55, p.hp + 3 * dt);
+      }
+      for (const d of this.drops.values()) {
+        const box = d.k === 'crate';
+        if (d.at > this.t || hyp(d.x - p.x, d.z - p.z) > (box ? 2.2 : 1.5) || Math.abs(d.y - p.y) > 1.6) continue;
+        this.drops.delete(d.id);
+        this.emit({ e: 'pick', id: d.id, by: p.id, k: d.k }, null);
+        if (box) unpack(this, p);
+        else if (d.k === 'cash') this.pay(p, 60 * R.payScale(this.wave), 'found');
+        else if (d.k === 'med') p.goods.medkit = Math.min(R.GOODS.medkit.max, p.goods.medkit + 1);
+        else {
+          this.refill(p, 0.5);
+          if (Object.keys(p.guns).length === 1) p.goods.grenade = Math.min(R.GOODS.grenade.max, p.goods.grenade + 1);
+        }
+        this.sendInv(p);
+      }
+    }
+    for (const d of this.drops.values()) if (this.t > d.until) { this.drops.delete(d.id); this.emit({ e: 'pick', id: d.id, by: 0 }, null); }
+  }
+
+  /** Spare rounds for everything they carry. */
+  refill(p, share) { for (const g of Object.keys(p.guns)) if (R.WEAPONS[g].ammo) p.res[g] = (p.res[g] ?? 0) + Math.ceil(R.WEAPONS[g].ammo * share); }
+
+  /** Put a gun they can still hold into the working hand. */
+  armed(p) {
+    if (!R.lame(p.rot).arms || R.oneHanded(p.cur)) return;
+    p.cur = p.guns.revolver !== undefined ? 'revolver' : 'pistol';
+    if (p.busy?.k === 'reload') p.busy = null;
+  }
+
+  #loaded(p, w) {
+    p.busy = null;
+    const W = R.WEAPONS[w], need = W.mag - (p.mag[w] ?? 0);
+    if (W.start === Infinity) p.mag[w] = W.mag;
+    else {
+      const n = Math.min(need, p.res[w] ?? 0);
+      p.mag[w] = (p.mag[w] ?? 0) + n;
+      p.res[w] -= n;
+    }
+    this.sendInv(p);
+  }
+
+  /** One message from a client. */
+  input(id, m) {
+    const p = this.players.get(id);
+    if (!p || !m) return;
+    p.seen = this.t;
+    // names from the network only ever mean things in our own tables
+    if (m.w !== undefined && !own(R.WEAPONS, m.w)) return;
+    if (m.t === 'buy' && m.id !== undefined && !own(R.WEAPONS, m.id) && !own(R.GOODS, m.id) && !own(R.MATERIALS, m.id)) return;
+    if (m.t === 'build' && !(m.p && own(R.PIECES, m.p.t) && (m.p.m === undefined || own(R.MATERIALS, m.p.m)))) return;
+    switch (m.t) {
+      case 'move': return this.#move(p, m);
+      case 'fire': return this.#fire(p, m);
+      case 'melee': return this.#melee(p, m);
+      case 'reload': {
+        const W = R.WEAPONS[p.cur];
+        if (p.state !== 'alive' || p.busy?.k === 'reload' || (p.mag[p.cur] ?? 0) >= W.mag || (W.start !== Infinity && !(p.res[p.cur] > 0))) return;
+        p.busy = { k: 'reload', w: p.cur, at: this.t + R.reloadTime(p.cur, p) - 0.12 };
+        return;
+      }
+      case 'swap':
+        if (p.guns[m.w] === undefined || (R.lame(p.rot).arms && !R.oneHanded(m.w))) return;
+        p.cur = m.w;
+        if (p.busy?.k === 'reload') p.busy = null;
+        return;
+      case 'throw': {
+        if (p.state !== 'alive' || !(p.goods[m.k] > 0) || (m.k !== 'grenade' && m.k !== 'molotov') || !ok3(m.o) || !ok3(m.v)) return;
+        if (hyp(m.o[0] - p.x, m.o[1] - p.y - 1.4, m.o[2] - p.z) > 3 || hyp(...m.v) > R.BLASTS[m.k].v * 1.5) return;
+        p.goods[m.k]--;
+        this.launch(m.k, m.o, m.v, p.id);
+        this.sendInv(p);
+        return;
+      }
+      case 'heal':
+        if (p.state === 'alive' && p.goods.medkit > 0 && p.hp < 99 && !p.busy) p.busy = { k: 'heal', at: this.t + 1.5 };
+        else if (p.state === 'down' && p.goods.medkit > 0 && !p.busy) p.busy = { k: 'self' };
+        return;
+      case 'cure':
+        if (p.state === 'alive' && p.goods.serum > 0 && !p.busy && p.rot.some((v) => v > 0 && v < 100)) p.busy = { k: 'cure', at: this.t + R.ROT.cure };
+        return;
+      case 'perk': return pick(this, p, m.k);
+      case 'fight': // struggle on the chain, at a human pace
+        if (p.held && this.t - (p.tugAt ?? -9) > 0.09) { p.tugAt = this.t; p.fight++; }
+        return;
+      case 'help': // hold to revive
+        if (p.state !== 'alive') return;
+        if (m.id) p.busy = { k: 'revive', id: m.id };
+        else if (p.busy?.k === 'revive') p.busy = null;
+        return;
+      case 'build': return this.#place(p, m.p);
+      case 'fix': return this.#fix(p, m);
+      case 'buy': return this.#buy(p, m);
+      case 'ready':
+        if (this.phase !== 'day' && this.phase !== 'lobby') return;
+        p.ready = !!m.v;
+        this.emit({ e: 'ready', id: p.id, v: p.ready, n: this.active().filter((q) => q.ready).length, of: this.active().length }, null);
+        return;
+      case 'ping':
+        if (!ok3(m.p)) return;
+        this.emit({ e: 'ping', id: p.id, p: m.p.map((n) => +n.toFixed(1)) }, null);
+        return;
+      case 'say':
+        if (Number.isInteger(m.i) && SAY[m.i] && !(p.said > this.t - 1.2)) { p.said = this.t; this.emit({ e: 'say', id: p.id, i: m.i }, null); }
+        return;
+      case 'retry':
+        if (this.phase !== 'over') return;
+        this.restore(m.fresh ? null : this.saved);
+        return;
+      default:
+    }
+  }
+
+  #move(p, m) {
+    if (p.state === 'dead' || !Number.isFinite(m.x + m.y + m.z + m.yaw + m.pitch)) return;
+    // over a network steps arrive in bunches: the time their sender saw spaces them properly
+    const now = this.t, seen = m.v > 0 && m.v <= now + 0.1 && m.v > now - 3 ? m.v : 0;
+    const dt = seen && p.view ? clamp(seen - p.view, 0.03, 0.5) : Math.max(0.03, now - (p.moveAt ?? now - 0.1));
+    p.moveAt = now;
+    p.lag = seen ? p.lag + (now - seen - p.lag) * (p.lag ? 0.1 : 1) : 0;
+    p.view = seen ? Math.max(p.view, seen) : 0;
+    if (p.tele) {
+      if (hyp(m.x - p.x, m.z - p.z) > 3) return; // still catching up with a warp
+      p.tele = false;
+    }
+    const d = hyp(m.x - p.x, m.z - p.z);
+    p.slack = Math.min(5, (p.slack ?? 3) + dt * 12);
+    if (d > p.slack || Math.abs(m.x) > HALF || Math.abs(m.z) > HALF) {
+      this.emit({ e: 'warp', id: p.id, x: p.x, y: p.y, z: p.z, yaw: p.yaw }, p.id);
+      p.tele = true;
+      return;
+    }
+    p.slack -= d;
+    p.vx = (m.x - p.x) / dt;
+    p.vz = (m.z - p.z) / dt;
+    const sp = hyp(p.vx, p.vz);
+    if (sp > 7) { p.vx *= 7 / sp; p.vz *= 7 / sp; }
+    p.x = m.x;
+    p.z = m.z;
+    p.y = clamp(m.y, groundY(m.x, m.z) - 0.3, 24);
+    p.yaw = wrap(m.yaw);
+    p.pitch = clamp(m.pitch, -1.5, 1.5);
+    p.fl = m.f | 0;
+    if (p.due.length) this.#judge(p);
+  }
+
+  #fire(p, m) {
+    const w = m.w, W = R.WEAPONS[w];
+    if (!W || p.state !== 'alive' || p.guns[w] === undefined || this.phase === 'over' || (R.lame(p.rot).arms && !R.oneHanded(w))) return;
+    if (p.cur !== w) p.cur = w;
+    if (!(p.mag[w] > 0)) { // the client believes it has rounds: put it right
+      if (this.t - (p.fixAt ?? -9) > 0.5) { p.fixAt = this.t; this.sendInv(p); }
+      return;
+    }
+    const gap = 60 / W.rpm;
+    if (p.fireAt - this.t > gap * 1.5 + 0.1) return; // faster than the weapon can cycle
+    p.fireAt = Math.max(p.fireAt, this.t - gap) + gap * 0.92;
+    p.mag[w]--;
+    if (p.busy?.k === 'reload') p.busy = null;
+    if (!ok3(m.o) || !ok3(m.d) || hyp(m.o[0] - p.x, m.o[1] - p.y - 1.4, m.o[2] - p.z) > 3.4) return;
+    const l = hyp(...m.d) || 1, d = m.d.map((n) => n / l);
+    const to = ok3(m.e) ? m.e : [m.o[0] + d[0] * 40, m.o[1] + d[1] * 40, m.o[2] + d[2] * 40];
+    this.emit({ e: 'shot', id: p.id, w, to: to.map((n) => +n.toFixed(1)) }, null);
+    if (W.projectile) {
+      const B = R.BLASTS[W.projectile];
+      this.launch(W.projectile, m.o, d.map((n) => n * B.v), p.id);
+      return;
+    }
+    if (m.s !== undefined) this.#swat(p, m.s | 0, m.o, d);
+    if (!Array.isArray(m.h)) return;
+    let left = W.pellets ?? W.pierce ?? 1, i = 0;
+    const lvl = p.guns[w], out = [];
+    for (const h of m.h.slice(0, 8)) {
+      const z = this.zs.get(h[0]);
+      const n = W.pellets ? clamp(h[2] | 0, 1, left) : 1;
+      if (!z || left <= 0 || z.st === ST.gone) continue;
+      left -= n;
+      const dist = hyp(z.x - m.o[0], z.y + z.h * 0.5 - m.o[1], z.z - m.o[2]);
+      if (dist > W.range * 1.15) continue;
+      const c = W.pellets ? 0.25 : 0;
+      const ux = z.x - m.o[0], uy = z.y + z.h * 0.5 - m.o[1], uz = z.z - m.o[2], a = ux * d[0] + uy * d[1] + uz * d[2];
+      if (a < -0.6 || hyp(ux - d[0] * a, uy - d[1] * a, uz - d[2] * a) > z.r + z.h * 0.5 + 1.3 + dist * c) continue;
+      const part = clamp(h[1] | 0, 0, 5), head = part === 1;
+      let dmg = R.gunDamage(w, lvl) * R.falloff(w, dist) * (head ? W.head : 1) * n;
+      if (!W.pellets) dmg *= 0.75 ** i++;
+      const hp0 = z.hp, lost = z.lost, dir = [d[0], d[2]];
+      const dead = this.damage(z, dmg, p.id, 'gun', head, dir, part, W.limb), soaked = this.soaked;
+      if (!dead && !soaked && z.lap === undefined) {
+        if (W.stagger && !R.ZOMBIES[z.kind].heavy && dmg > z.max * 0.12 && z.st !== ST.down) stun(this, z, 0.5);
+        if (R.rank(p, 'frost')) z.slow = Math.max(z.slow, 0.6 * R.rank(p, 'frost'));
+      }
+      if (!dead && !soaked && this.rnd() < 0.1 * R.rank(p, 'ember')) { z.burn = Math.max(z.burn, 3); z.burnBy = p.id; }
+      if (head && !soaked && R.rank(p, 'storm')) chain(this, z, p);
+      out.push([h[0], Math.round(hp0 - z.hp), head ? 1 : 0, dead ? 1 : 0, soaked ? 1 : z.lost !== lost ? 2 : 0]);
+    }
+    if (out.length) this.emit({ e: 'hits', l: out }, p.id);
+  }
+
+  /** Sorcery can be shot out of the air. */
+  #swat(p, id, o, d) {
+    const q = this.projs.find((b) => b.id === id);
+    if (!q || !q.prey) return;
+    const ux = q.x - o[0], uy = q.y - o[1], uz = q.z - o[2], a = ux * d[0] + uy * d[1] + uz * d[2];
+    if (a < 0 || hyp(ux - d[0] * a, uy - d[1] * a, uz - d[2] * a) > 1.6) return;
+    this.projs.splice(this.projs.indexOf(q), 1);
+    q.shot = true;
+    this.#boom(q, null);
+    this.pay(p, 4 * R.payScale(this.wave), 'swat');
+  }
+
+  #melee(p, m) {
+    if (p.state !== 'alive' || this.t < p.meleeAt) return;
+    p.meleeAt = this.t + R.MELEE.time * 0.85;
+    if (R.lame(p.rot).arms > 1) return;
+    if (p.busy?.k !== 'revive') p.busy = null;
+    if (p.held) p.fight += 2;
+    this.emit({ e: 'swing', id: p.id }, null);
+    const out = [];
+    const fx = Math.sin(m.yaw ?? p.yaw), fz = Math.cos(m.yaw ?? p.yaw);
+    for (const z of [...this.zs.values()]) {
+      const dx = z.x - p.x, dz = z.z - p.z, d = hyp(dx, dz);
+      if (d > R.MELEE.range + z.r || Math.abs(z.y - p.y) > 1.6 || z.st === ST.gone || (d > 0.7 && (dx * fx + dz * fz) / d < R.MELEE.arc)) continue;
+      if (!this.build.clear(p.x, p.y + 1.2, p.z, z.x, z.y + 1.2, z.z)) continue;
+      // a blade swung at the shoulders finds an arm now and then
+      const arm = z.lap === undefined && !z.low && this.rnd() < 0.35 ? 2 + ((this.rnd() * 2) | 0) : 0, lost = z.lost, dir = [dx, dz];
+      const hp0 = z.hp, dead = this.damage(z, R.MELEE.dmg * R.hpScale(this.wave) ** 0.55, p.id, 'melee', false, dir, arm, 2), soaked = this.soaked;
+      if (!dead && !soaked && z.lap === undefined && !R.ZOMBIES[z.kind].heavy) this.push(z, dir, 4);
+      out.push([z.id, Math.round(hp0 - z.hp), 0, dead ? 1 : 0, soaked ? 1 : z.lost !== lost ? 2 : 0]);
+      if (out.length >= 3) break;
+    }
+    if (out.length) this.emit({ e: 'hits', l: out, m: 1 }, p.id);
+  }
+
+  no(p, s) { this.emit({ e: 'no', s }, p.id); }
+
+  #afford(p, c) {
+    for (const k of R.MATS) if ((c[k] ?? 0) > this.stock[k]) return `Not enough ${R.MATERIALS[k].name.toLowerCase()}`;
+    if ((c.cash ?? 0) > p.money) return 'Not enough money';
+    return '';
+  }
+
+  #charge(p, c, sign = 1) {
+    for (const k of R.MATS) if (c[k]) this.stock[k] = Math.max(0, Math.round(this.stock[k] - c[k] * sign));
+    if (c.cash) p.money -= Math.round(c.cash * sign);
+    this.shareStock();
+    this.sendInv(p);
+  }
+
+  #place(p, q) {
+    if (p.state !== 'alive' || !q || !R.PIECES[q.t] || this.phase === 'over' || this.phase === 'lobby') return;
+    const P = R.PIECES[q.t], n = { t: q.t, m: P.fixed ? 'wood' : R.MATERIALS[q.m] ? q.m : 'wood', L: q.L | 0, x: q.x | 0, z: q.z | 0, d: q.d ? 1 : 0, r: (q.r | 0) & 3, f: q.f ? 1 : 0 };
+    const why = this.build.why(n.t, n.L, n.x, n.z, n.d);
+    if (why) return this.no(p, why);
+    if (hyp(n.x * 3 + 1.5 - p.x, n.z * 3 + 1.5 - p.z) > 16) return this.no(p, 'Too far away');
+    const c = R.pieceCost(n.t, n.m), a = this.#afford(p, c);
+    if (a) return this.no(p, a);
+    this.#charge(p, c);
+    n.by = p.id;
+    p.built++;
+    n.max = n.hp = this.#tough(p, n.t, n.m);
+    const o = this.build.add(n);
+    this.navT = 0;
+    this.emit({ e: 'built', p: slim(o), by: p.id }, null);
+  }
+
+  #tough(p, t, m, lv = 1) { return Math.round(R.pieceHp(t, m, lv) * (1 + 0.4 * R.rank(p, 'mason'))); }
+
+  #fix(p, m) {
+    const o = this.build.byId.get(m.id);
+    if (!o || p.state !== 'alive' || hyp(o.cx - p.x, o.cz - p.z) > 16) return;
+    const P = R.PIECES[o.t], c = R.pieceCost(o.t, o.m);
+    if (m.k === 'aim') {
+      if (!o.lv) return;
+      o.aim = (o.aim + 1) % R.AIMS.length;
+      o.at = o.look = 0;
+      this.emit({ e: 'taim', id: o.id, v: o.aim }, null);
+    } else if (m.k === 'sell') {
+      const f = 0.6 * (o.lv ? 0.5 + 0.5 * (o.hp / o.max) : o.hp / o.max), c = o.lv ? worth(o) : R.pieceCost(o.t, o.m), back = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, Math.floor(v * f)]));
+      this.#charge(p, back, -1);
+      this.breakPiece(o, null);
+    } else if (m.k === 'fix') {
+      const lost = 1 - o.hp / o.max;
+      if (lost < 0.01) return;
+      const need = Object.fromEntries(R.MATS.filter((k) => c[k]).map((k) => [k, Math.max(1, Math.round(c[k] * lost * 0.6))])), a = this.#afford(p, need);
+      if (a) return this.no(p, a);
+      this.#charge(p, need);
+      o.hp = o.max;
+      this.emit({ e: 'php', l: [[o.id, o.hp]], fix: 1 }, null);
+    } else if (m.k === 'up' && o.lv) {
+      if (o.lv >= R.TOWER_LEVELS) return this.no(p, 'As strong as it gets');
+      const k = R.towerPrice(o.t, o.lv + 1), a = this.#afford(p, k);
+      if (a) return this.no(p, a);
+      this.#charge(p, k);
+      o.lv++;
+      o.max = o.hp = this.#tough(p, o.t, o.m, o.lv);
+      o.look = 0;
+      this.build.ver++;
+      this.emit({ e: 'built', p: slim(o), by: p.id, up: 1 }, null);
+    } else if (m.k === 'up') {
+      if (P.fixed) return;
+      const to = R.MATS[R.MATS.indexOf(o.m) + 1];
+      if (!to) return this.no(p, 'Already the strongest');
+      const k = R.pieceCost(o.t, to), a = this.#afford(p, k);
+      if (a) return this.no(p, a);
+      this.#charge(p, k);
+      o.m = to;
+      o.max = o.hp = this.#tough(p, o.t, to);
+      this.build.ver++;
+      this.emit({ e: 'built', p: slim(o), by: p.id, up: 1 }, null);
+    }
+  }
+
+  #buy(p, m) {
+    if (p.state !== 'alive' || this.phase === 'over') return;
+    const at = m.k === 'mat' || m.k === 'repair' ? STALL_BUILD : STALL_GUNS;
+    if (hyp(p.x - at.x, p.z - at.z) > 8.5) return this.no(p, 'Go to the market');
+    const spend = (n) => { if (p.money < n) { this.no(p, 'Not enough money'); return false; } p.money -= n; return true; };
+    if (m.k === 'gun') {
+      const W = R.WEAPONS[m.id];
+      if (!W || p.guns[m.id] !== undefined || !spend(W.price)) return;
+      p.guns[m.id] = 0;
+      p.mag[m.id] = W.mag;
+      p.res[m.id] = W.start;
+      p.cur = m.id;
+    } else if (m.k === 'ammo') {
+      const W = R.WEAPONS[m.id];
+      if (!W?.ammo || p.guns[m.id] === undefined) return;
+      if ((p.res[m.id] ?? 0) >= W.start * 2.5) return this.no(p, 'You cannot carry more');
+      if (!spend(W.ammoPrice)) return;
+      p.res[m.id] = (p.res[m.id] ?? 0) + W.ammo;
+    } else if (m.k === 'up') {
+      const l = p.guns[m.id];
+      if (l === undefined || l >= R.MAX_LEVEL || !spend(R.upgradePrice(m.id, l))) return;
+      p.guns[m.id] = l + 1;
+    } else if (m.k === 'good') {
+      const G = R.GOODS[m.id];
+      if (!G) return;
+      if (m.id === 'surgery') {
+        const i = p.rot.findIndex((v) => v >= 100);
+        if (i < 0) return this.no(p, 'Nothing to operate on');
+        if (!spend(G.price)) return;
+        p.rot[i] = 0;
+        this.emit({ e: 'healed', id: p.id, i }, null);
+      } else if (m.id === 'armor') { if (p.armor >= 99) return this.no(p, 'Your vest is fine'); if (!spend(G.price)) return; p.armor = 100; }
+      else { if (p.goods[m.id] >= G.max) return this.no(p, 'You cannot carry more'); if (!spend(G.price)) return; p.goods[m.id]++; }
+    } else if (m.k === 'mat') {
+      const M = R.MATERIALS[m.id];
+      if (!M || !spend(M.price)) return;
+      this.stock[m.id] += M.n;
+      this.shareStock();
+    } else if (m.k === 'repair') {
+      let lost = 0;
+      for (const o of this.build.all()) lost += o.max - o.hp;
+      const cost = Math.ceil(lost * R.REPAIR_ALL.rate / 10) * 10;
+      if (lost < 1) return this.no(p, 'Nothing needs repair');
+      if (!spend(cost)) return;
+      const l = [];
+      for (const o of this.build.all()) if (o.hp < o.max) { o.hp = o.max; l.push([o.id, o.hp]); }
+      this.dirty.clear();
+      this.emit({ e: 'php', l, fix: 1 }, null);
+    } else return;
+    this.emit({ e: 'bought', k: m.k, id: m.id }, p.id);
+    this.sendInv(p);
+  }
+
+  // ------------------------------------------------------------ save games --
+  save() {
+    return {
+      v: SAVE, wave: this.wave, omen: this.omen, stock: { ...this.stock },
+      pieces: [...this.build.all()].map(slim),
+      players: [...this.players.values()].map((p) => ({ id: p.id, slot: p.slot, ...this.pocket(p) })),
+    };
+  }
+
+  /** Everything that belongs to a survivor, wherever they go. */
+  pocket(p) {
+    return { name: p.name, look: p.look, coat: p.coat, money: p.money, guns: { ...p.guns }, mag: { ...p.mag }, res: { ...p.res }, cur: p.cur, goods: { ...p.goods }, armor: p.armor, kills: p.kills, heads: p.heads, dmg: p.dmg, earned: p.earned, downs: p.downs, built: p.built, nights: p.nights, rot: [...p.rot], perks: { ...p.perks }, offer: p.offer ? [...p.offer] : null };
+  }
+
+  /** Go back to a saved morning, or to a new game when s is null. */
+  restore(s) {
+    const old = [...this.players.values()];
+    const keep = s;
+    this.reset();
+    if (s) {
+      this.wave = s.wave;
+      this.omen = s.omen ?? null;
+      Object.assign(this.stock, s.stock);
+      for (const q of s.pieces) this.build.add({ ...q });
+      this.build.cap = R.towerCap(this.wave);
+      this.saved = keep;
+    }
+    for (const p of old) {
+      const q = s?.players.find((o) => o.id === p.id) ?? (s && s.players.length === 1 && old.length === 1 ? s.players[0] : null);
+      Object.assign(p, kit(this.wave), q ? belongings(q) : null, live());
+      this.place(p);
+    }
+    this.setPhase('day', s ? R.DAY_LEN : R.FIRST_DAY);
+    this.hour = 8;
+    for (const p of old) this.emit(this.full(p.id), p.id);
+  }
+}
+
+// ------------------------------------------------------------------ helpers --
+const Q = [0, 0], P2 = { x: 0, z: 0 };
+const PAID = new Set(['kill', 'head', 'assist']);
+const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+const ok3 = (a) => Array.isArray(a) && a.length === 3 && Number.isFinite(a[0] + a[1] + a[2]);
+/** What a survivor carries from one evening to the next. */
+const belongings = (q) => {
+  const { id, name, look, coat, slot, h, goods, ...rest } = structuredClone(q);
+  return { ...rest, goods: { ...R.KIT, ...goods } }; // camps saved before a thing existed still get one
+};
+const slim = (p) => ({ id: p.id, t: p.t, m: p.m, L: p.L, x: p.x, z: p.z, d: p.d, r: p.r, f: p.f, hp: Math.ceil(p.hp), max: p.max, by: p.by, ...(p.lv ? { lv: p.lv, aim: p.aim, kills: p.kills } : null) });
+const SAVE = 2;
+/** Can this saved camp still be opened? The first version knew no wounds and no gifts; restore() fills them in. */
+export const goodSave = (s) => (s?.v === 1 || s?.v === SAVE) && s.wave > 0 && Array.isArray(s.pieces) && s.players?.length > 0;
+export { ST, FLAG, KI, wrap, turn, keyOf, CAMP_R };

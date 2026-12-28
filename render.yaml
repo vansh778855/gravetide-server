@@ -1,0 +1,16 @@
+# Render reads this file: one small web service, on the free plan, close to India.
+services:
+  - type: web
+    runtime: node
+    name: gravetide-server
+    plan: free
+    region: singapore
+    buildCommand: npm ci --omit=dev --no-audit --no-fund
+    startCommand: node server/index.js
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: SIGN_KEY # signs the copies of camps that phones carry home; made up by Render, known to nobody
+        generateValue: true
