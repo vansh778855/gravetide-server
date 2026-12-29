@@ -71,10 +71,10 @@ class Purse {
 }
 
 /** proxied: the address of a caller stands in a header because a front door passes everyone on. */
-export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.join(here, '..', 'dist'), data = '', log = () => {}, perIp = 16, proxied = false, maxRooms = 60 } = {}) {
+export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.join(here, '..', 'dist'), data = '', log = () => {}, perIp = 16, proxied = false, maxRooms = 60, idle } = {}) {
   const began = Date.now(), ips = new Map(), asks = new Purse(60, 1.5), doors = new Purse(24, 0.4);
   const board = await new Board({ file: data ? path.join(data, 'list.json') : '', log }).load();
-  const lobby = new Lobby({ log, maxRooms, onScore: (r) => board.add(r) }), give = files(path.resolve(dist));
+  const lobby = new Lobby({ log, maxRooms, idle, onScore: (r) => board.add(r) }), give = files(path.resolve(dist));
   const whose = (req) => (proxied && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '?';
   buildWorld(); // now, not when the first player knocks
 
@@ -100,6 +100,8 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
       return say(res, 200, { ok: !!r, row: r });
     },
     'POST /heal': async (q, res, req) => say(res, 200, { ok: true, n: board.heal(JSON.parse(await body(req, 65536)).rows) }),
+    /** Is anybody in the camps this phone has lived in? */
+    'POST /who': async (q, res, req) => { const m = JSON.parse(await body(req, 1024)); say(res, 200, { ok: true, camps: lobby.news(m?.codes, m?.uid) }); },
     /** Open a camp from the copy a phone has kept. */
     'POST /camp': async (q, res, req) => {
       const m = JSON.parse(await body(req, 600000)), s = readKeep(m?.text, m?.sig);
@@ -148,7 +150,7 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
       // a steady budget per connection; bursts are fine, floods are not
       const now = performance.now();
       tokens = Math.min(200, tokens + (now - at) * 0.12);
-      at = now;
+      at = ws.heard = now;
       if (--tokens < 0) { ws.close(4008, 'too many messages'); return; }
       ws.alive = true;
       let m;
@@ -165,7 +167,7 @@ export async function startServer({ port = 8080, host = '0.0.0.0', dist = path.j
         ws.member = r.member;
         return;
       }
-      if (m.t === 'bye') { const q = ws.member; ws.member = null; ws.room.leave(q); ws.close(); return; }
+      if (m.t === 'bye') { const q = ws.member; ws.member = null; ws.room.goodbye(q); ws.close(); return; }
       try { ws.room.input(ws.member, m); } catch (e) { console.error('bad input', m.t, e.message); }
     });
     ws.on('close', () => { clearTimeout(hello); if (ws.member) { ws.room.drop(ws.member); ws.member = null; } });

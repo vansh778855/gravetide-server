@@ -84,6 +84,7 @@ export class Sim {
     this.hunted = new Map();
     this.huntT = 0;
     this.age = 0; // seconds this camp has been lived in
+    this.eve = null; // the world as it stood when the light went
   }
 
   // -------------------------------------------------------------- players --
@@ -165,6 +166,23 @@ export class Sim {
     if (this.saved) this.saved = this.save(); // a kept camp: now with its people in it
     this.setPhase('day', this.saved ? R.DAY_LEN : R.FIRST_DAY);
     this.#morning();
+  }
+
+  /**
+   * The world as somebody who leaves now should find it again: by day as it is, at night as
+   * it was at nightfall, after a lost night as it was that morning. null before the first day.
+   */
+  keepsake() {
+    if (this.phase === 'lobby' || this.phase === 'over') return this.saved;
+    if (this.phase === 'night') return this.eve ?? this.saved;
+    const s = this.save();
+    return this.phase === 'dawn' && this.left > 0 ? { ...s, wave: s.wave + 1, omen: null } : s; // the night is won
+  }
+
+  /** Give somebody at the fire what they owned in a kept camp. */
+  endow(p, was) {
+    Object.assign(p, kit(this.wave), was ? belongings(was) : null, live());
+    this.#warm(p);
   }
 
   /** Put a kept camp back on the island. Its people walk in afterwards. */
@@ -317,6 +335,7 @@ export class Sim {
 
   #night() {
     const n = Math.max(1, this.active().length), w = this.wave;
+    this.eve = this.save();
     const O = R.OMENS[this.omen], mix = crowd(this);
     const many = Math.round(R.waveCount(w, n) * (O?.count ?? 1)), sum = mix.reduce((a, m) => a + m[1], 0);
     this.queue = [];

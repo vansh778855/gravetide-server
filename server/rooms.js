@@ -3,11 +3,14 @@ import { Sim } from '../shared/sim.js';
 import { NET, freeze, pack } from '../shared/codec.js';
 import { TICK, MAX_PLAYERS } from '../shared/rules.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
-import { cleanName, face, flat, goodUid, sign } from './keep.js';
+import { cleanName, face, flat, goodUid, readKeep, sign } from './keep.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, they read as 1 and 0
 const HOLD_SEAT = 600; // seconds a dropped player keeps their place
-const KEEP_EMPTY = 900; // seconds an abandoned camp waits for someone to return
+const KEEP_EMPTY = 900; // seconds an abandoned camp waits for someone to return, before it is put away as a copy
+const PUT_AWAY = 400; // camps kept as copies
+const HAND_OUT = 60; // seconds between two copies for the phones, by day
+const HUSHED = 3000; // ms of silence after which a line counts as cut when the same phone knocks again
 const MAX_LAG = 24 * 1024; // bytes waiting in a socket before pictures are held back
 const BEHIND = 24; // ticks a phone may be behind before it gets fewer pictures
 
@@ -15,8 +18,8 @@ export { cleanName };
 
 /** One camp: a simulation and the sockets that watch it. */
 export class Room {
-  constructor(code, open, { onScore = () => {} } = {}) {
-    Object.assign(this, { code, open, onScore }); // open: quick match may send strangers here
+  constructor(code, open, { onScore = () => {}, idle = KEEP_EMPTY } = {}) {
+    Object.assign(this, { code, open, onScore, idle, copyT: 0 }); // open: quick match may send strangers here
     this.members = new Map();
     this.seats = new Map(); // belongings of people who were here once, by face
     this.nid = 1;
@@ -48,19 +51,34 @@ export class Room {
   }
 
   // --------------------------------------------------------------- copies --
-  /** The last morning as text, with the people who are away still in it. */
+  /** The camp as it should be found again, as text, with the people who are away still in it. */
   copy() {
-    const s = this.sim.saved;
+    const s = this.sim.keepsake();
     if (!s) return null;
     const here = s.players.filter((p) => this.members.has(p.id)).map(({ id, slot, ...q }) => ({ h: this.members.get(id).h, ...q })), faces = new Set(here.map((p) => p.h));
-    const text = JSON.stringify({ v: 4, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, pieces: s.pieces.map(flat), players: [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12) });
-    return { text, sig: sign(text) };
+    const all = [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12), names = [...new Set([...this.sim.active(), ...all].map((p) => p.name))].slice(0, 4);
+    const text = JSON.stringify({ v: 4, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, pieces: s.pieces.map(flat), players: all });
+    return { names, wave: s.wave, age: s.age, text, sig: sign(text) };
   }
 
-  /** Every phone gets the new morning to keep. */
-  #handOut() {
-    const c = this.copy(), names = this.sim.active().map((p) => p.name);
-    if (c) for (const m of this.members.values()) if (m.ws) m.out.push({ e: 'keep', code: this.code, wave: this.sim.saved.wave, names, ...c });
+  /** Every phone gets the camp to keep; the server itself may forget it any time. */
+  #handOut(only = null) {
+    const c = this.copy();
+    this.copyT = 0;
+    if (c) for (const m of only ? [only] : this.members.values()) if (m.ws) m.out.push({ e: 'keep', code: this.code, ...c });
+  }
+
+  has(h) { return !!h && (this.seats.has(h) || [...this.members.values()].some((m) => m.h === h)); }
+
+  /** A friend has brought a later day of the same camp, and nobody has begun yet. */
+  renew(s) {
+    this.seats.clear();
+    this.load(s);
+    for (const m of this.members.values()) {
+      this.sim.endow(this.sim.players.get(m.id), m.h ? this.seats.get(m.h) : null);
+      this.seats.delete(m.h);
+      if (m.ws) this.#welcome(m);
+    }
   }
 
   /** Open again from a copy that readKeep() has checked. */
@@ -92,12 +110,18 @@ export class Room {
     next.out.push(this.#card(next));
   }
 
+  /** The chair of this phone, if it is empty or its old line has gone quiet. A twin restored from the same backup talks on. */
+  chair(h) {
+    const m = h && [...this.members.values()].find((q) => q.h === h);
+    return m && (!m.ws || performance.now() - (m.ws.heard ?? Infinity) > HUSHED) ? m : null;
+  }
+
   join(ws, who) {
-    const h = goodUid(who.uid) ? face(who.uid) : '';
-    // the same phone without its token: give the empty chair back
-    const mine = h && [...this.members.values()].find((q) => q.h === h);
-    if (mine && !mine.ws) return this.#sit(mine, ws, who);
-    const id = this.nid++, m = { id, ws, h: mine ? '' : h, token: randomBytes(12).toString('base64url'), out: [], away: 0, base: null, ack: 0 };
+    let h = goodUid(who.uid) ? face(who.uid) : '';
+    const mine = this.chair(h); // the same phone without its token
+    if (mine) { this.#cut(mine, ws); return this.#sit(mine, ws, who); }
+    if (h && [...this.members.values()].some((q) => q.h === h)) h = '';
+    const id = this.nid++, m = { id, ws, h, token: randomBytes(12).toString('base64url'), out: [], away: 0, base: null, ack: 0 };
     const was = m.h ? this.seats.get(m.h) : null;
     if (was) this.seats.delete(m.h);
     this.members.set(id, m);
@@ -113,8 +137,17 @@ export class Room {
   rejoin(ws, token, who = {}) {
     const m = [...this.members.values()].find((q) => q.token === token);
     if (!m) return null;
-    if (m.ws && m.ws !== ws) { const old = m.ws; m.ws = null; old.member = null; old.close(4001, 'opened elsewhere'); }
+    this.#cut(m, ws);
     return this.#sit(m, ws, who);
+  }
+
+  /** One chair, one line: the newer one counts. */
+  #cut(m, ws) {
+    const old = m.ws;
+    if (!old || old === ws) return;
+    m.ws = null;
+    old.member = null;
+    old.close(4001, 'opened elsewhere');
   }
 
   #sit(m, ws, who) {
@@ -138,6 +171,14 @@ export class Room {
     this.#crown();
   }
 
+  /** Somebody goes on purpose and takes the camp home as it is now. */
+  goodbye(m) {
+    this.#handOut(m);
+    if (m.ws?.readyState === 1 && m.out.length) m.ws.send(JSON.stringify(m.out.filter((e) => e.e === 'keep')));
+    m.ws = null;
+    this.leave(m);
+  }
+
   leave(m) {
     const p = this.sim.players.get(m.id);
     if (p && m.h && this.seats.size < 12) this.seats.set(m.h, this.sim.pocket(p)); // should they ever come back
@@ -159,10 +200,11 @@ export class Room {
     if (!this.online) {
       // nobody is watching: the night waits
       this.empty += dt;
-      return this.members.size > 0 && this.empty < KEEP_EMPTY;
+      return this.empty < this.idle;
     }
     for (const m of [...this.members.values()]) if (!m.ws && (m.away += dt) > HOLD_SEAT) this.leave(m);
     this.sim.tick(dt);
+    if (this.sim.phase === 'day' && (this.copyT += dt) > HAND_OUT) this.#handOut(); // a phone may be put away without a word
     const f = freeze(this.sim), memo = new Map(), calm = !f.zs.length;
     for (const m of this.members.values()) {
       if (m.ws?.readyState !== 1) continue;
@@ -181,23 +223,23 @@ export class Room {
 
   /** The server is about to stop: what is safe to keep goes home with everyone. */
   farewell() {
-    if (this.sim.phase === 'day' || this.sim.phase === 'dusk') this.sim.saved = this.sim.save();
     this.#handOut();
     for (const m of this.members.values()) if (m.ws?.readyState === 1) { m.out.push({ e: 'moving' }); m.ws.send(JSON.stringify(m.out)); m.out = []; }
   }
 }
 
 export class Lobby {
-  constructor({ maxRooms = 60, log = () => {}, onScore = () => {} } = {}) { Object.assign(this, { rooms: new Map(), maxRooms, log, onScore, load: 0 }); }
+  constructor({ maxRooms = 60, log = () => {}, onScore = () => {}, idle } = {}) { Object.assign(this, { rooms: new Map(), away: new Map(), maxRooms, log, onScore, idle, load: 0 }); } // away: camps nobody is in, as copies
 
-  /** No room for more: too many camps, or the machine is out of breath. */
-  get full() { return this.rooms.size >= this.maxRooms || this.load > 0.75; }
+  /** No room for more: too many camps with people in them, or the machine is out of breath. */
+  get full() { let n = 0; for (const r of this.rooms.values()) if (r.online) n++; return n >= this.maxRooms || this.load > 0.75; }
 
   create(open = false, want = '') {
     if (this.full) return null;
+    if (this.rooms.size >= this.maxRooms) { const [c, r] = [...this.rooms].filter(([, q]) => !q.online).sort((a, b) => b[1].empty - a[1].empty)[0]; this.#close(c, r); }
     let code = want && !this.rooms.has(want) ? want : '';
-    while (!code || this.rooms.has(code)) code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
-    const r = new Room(code, open, { onScore: this.onScore });
+    while (!code || this.rooms.has(code) || (code !== want && this.away.has(code))) code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
+    const r = new Room(code, open, { onScore: this.onScore, idle: this.idle });
     this.rooms.set(code, r);
     this.log(`camp ${code} opened${open ? ' to everyone' : ''}`);
     return r;
@@ -205,11 +247,48 @@ export class Lobby {
 
   /** Open a camp from somebody's copy, unless a friend was quicker. */
   reopen(s, uid, now = false) {
-    const live = s.code && this.rooms.get(s.code), h = goodUid(uid) ? face(uid) : '';
-    if (live && (live.seats.has(h) || [...live.members.values()].some((m) => m.h === h))) return live;
-    const r = this.create(false, s.code);
-    r?.load(s, now);
+    const h = goodUid(uid) ? face(uid) : '', ours = (q) => q && q.players.some((p) => p.h && p.h === h), put = this.#stored(s.code);
+    let live = s.code && this.rooms.get(s.code);
+    if (!live && ours(put) && put.age >= s.age) live = this.#unpack(s.code);
+    if (live?.has(h)) {
+      if (live.sim.phase === 'lobby' && live.sim.saved && s.age > live.sim.age) live.renew(s);
+      return live;
+    }
+    const r = this.create(false, put && !ours(put) ? '' : s.code);
+    if (r) { this.away.delete(r.code); r.load(s, now); }
     return r;
+  }
+
+  #stored(code) { const c = this.away.get(code); return c ? readKeep(c.text, c.sig) : null; }
+
+  /** Open a camp that was put away. */
+  #unpack(code) {
+    const s = this.#stored(code), r = s && this.create(false, code);
+    if (!r) return null;
+    this.away.delete(code);
+    r.load(s);
+    return r;
+  }
+
+  #close(code, r) {
+    this.rooms.delete(code);
+    this.log(`camp ${code} closed`);
+    let c = null;
+    try { c = r.copy(); } catch (e) { console.error(`camp ${code} could not be put away`, e); }
+    if (!c) return;
+    this.away.delete(code);
+    this.away.set(code, c); // newest last
+    if (this.away.size > PUT_AWAY) this.away.delete(this.away.keys().next().value);
+  }
+
+  /** Who is awake in the camps a phone has lived in. Nobody else is told. */
+  news(codes, uid) {
+    const h = goodUid(uid) ? face(uid) : '', out = {};
+    for (const c of Array.isArray(codes) ? codes.slice(0, 8) : []) {
+      const r = this.rooms.get(c);
+      if (r?.has(h) && r.online) out[c] = { wave: r.sim.wave, on: [...r.members.values()].filter((m) => m.ws && m.h !== h).map((m) => r.sim.players.get(m.id).name) };
+    }
+    return out;
   }
 
   /** Answers a hello: { room, member } or { why, k }. */
@@ -220,14 +299,14 @@ export class Lobby {
     if (join === 'NEW') r = this.create(false);
     else if (join === 'QUICK') r = [...this.rooms.values()].filter((q) => q.open && !q.full && q.online && q.sim.phase !== 'over').sort((a, b) => a.sim.wave - b.sim.wave)[0] ?? this.create(true);
     else {
-      r = this.rooms.get(join);
-      if (!r) return { k: 'lost', why: `No camp answers to ${/^[A-Z]{4}$/.test(join) ? join : 'that code'}.` };
+      r = this.rooms.get(join) ?? this.#unpack(join);
+      if (!r) return { k: 'lost', why: `No camp answers to ${/^[A-Z]{4}$/.test(join) ? join : 'that code'}. If a friend has played in it, they can open it again from their phone.` };
       const back = m.token ? r.rejoin(ws, String(m.token), m) : null;
       if (back) return { room: r, member: back };
     }
     if (!r) return { k: 'full', why: 'The server is full. Try again in a few minutes.' };
     const h = goodUid(m.uid) ? face(m.uid) : '';
-    if (r.full && ![...r.members.values()].some((q) => q.h && q.h === h && !q.ws)) return { k: 'full', why: `Camp ${r.code} already has ${MAX_PLAYERS} survivors.` };
+    if (r.full && !r.chair(h)) return { k: 'full', why: `Camp ${r.code} already has ${MAX_PLAYERS} survivors.` };
     return { room: r, member: r.join(ws, m) };
   }
 
@@ -236,7 +315,7 @@ export class Lobby {
       let keep = false;
       // one broken camp must not take the others down
       try { keep = r.tick(dt); } catch (e) { console.error(`camp ${code} failed`, e); for (const m of r.members.values()) { try { m.ws?.send(JSON.stringify([{ e: 'deny', k: 'lost', s: 'This camp hit an error on the server.' }])); m.ws?.close(); } catch { /* gone */ } } }
-      if (!keep) { this.rooms.delete(code); this.log(`camp ${code} closed`); }
+      if (!keep) this.#close(code, r);
     }
   }
 }
