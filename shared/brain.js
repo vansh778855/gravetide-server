@@ -860,7 +860,7 @@ function watched(sim, z, K) {
   for (const p of sim.living()) {
     const dx = z.x - p.x, dz = z.z - p.z, d = hyp(dx, dz);
     if (d > K.still || Math.abs(wrap(Math.atan2(dx, dz) - p.yaw)) > (d < 3 ? 1 : 0.68)) continue;
-    if (sim.phase === 'night' && d > 13 && !(p.fl & R.PF.light) && t - (p.flash ?? -9) > 0.5) continue;
+    if ((sim.phase === 'night' || z.den) && d > 13 && !(p.fl & R.PF.light) && t - (p.flash ?? -9) > 0.5) continue;
     if (!seesFar(sim, z, p)) continue;
     z.eyes = true;
     break;
