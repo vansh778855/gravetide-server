@@ -12,12 +12,13 @@ import { goodLook, goodCoat, SAY } from './looks.js';
 import { work, worth } from './towers.js';
 import { ST, FLAG, KI, wrap, turn } from './states.js';
 import { bossThink, bossHurt, spawnBoss } from './boss.js';
-import { think, stun, letGo, cunning, go } from './brain.js';
+import { think, stun, letGo, cunning, go, gives, evade, nimble, unmask } from './brain.js';
 import { flesh, soak, maim, shred, infect, fester } from './wounds.js';
-import { spot, offer, pick, hire, tally, streak, portal, crate, unpack, chain } from './extras.js';
+import { spot, offer, pick, hire, tally, streak, portal, crate, unpack, chain, leap } from './extras.js';
 import { needs, season, busy, use, gather, fell, regrow, boons, bagAdd } from './home.js';
 import { NOTHING, DEATHS, count, learn, crowd, helmets, forecast, hideAway, wakeAll, loot } from './lore.js';
 import { orders, dread, afraid, leaderless } from './pack.js';
+import { senses, noise, rumour } from './senses.js';
 
 const hyp = Math.hypot;
 /** Under test a mistake must be heard; on the island it must not end the night. */
@@ -25,7 +26,7 @@ const STRICT = typeof process !== 'undefined' && !!process.env?.NODE_TEST_CONTEX
 /** What a new survivor owns on a given morning. */
 const kit = (wave) => ({
   money: R.START.money + 260 * (wave - 1), guns: { pistol: 0 }, mag: { pistol: R.WEAPONS.pistol.mag }, res: {}, cur: 'pistol', goods: { ...R.KIT }, armor: 0,
-  kills: 0, heads: 0, dmg: 0, earned: 0, downs: 0, built: 0, nights: 0, rot: [0, 0, 0, 0], perks: {}, offer: null,
+  kills: 0, heads: 0, dmg: 0, earned: 0, downs: 0, built: 0, nights: 0, rot: [0, 0, 0, 0], perks: {}, offer: null, mods: {}, parts: 0,
   food: R.NEED.start, water: R.NEED.start, bag: { ...R.BAG }, boon: {}, bed: 0, slept: 0,
 });
 /** State that never outlives a moment. */
@@ -51,8 +52,14 @@ export class Sim {
     this.build = new Build();
     this.felled = new Map(); // trees cut down, and on which day
     this.hacked = new Map(); // blows already struck today, by tree and rock
+    this.gone = new Map(); // what they tore down, by slot: one word puts it back
+    this.habit = [0, 0, 0]; // where tonight's shots went
+    this.known = false; // do they all know where everybody is?
+    this.sniff = this.shutT = this.shutN = this.knockAt = this.ladderAt = this.dreadN = 0;
+    this.snuffAt = undefined;
+    this.big = false;
     this.nav = new Nav(this.build);
-    this.navT = [0, 0, 0];
+    this.navT = [0, 0, 0, 0];
     this.navN = 0;
     this.caches = new Map();
     this.chart = false; // somebody found a map with a cross on it
@@ -126,11 +133,14 @@ export class Sim {
   dress(p, look, coat) {
     if (p.look === look && p.coat === coat) return;
     Object.assign(p, { look: goodLook(look), coat: goodCoat(coat) });
-    this.emit({ e: 'dress', id: p.id, look: p.look, coat: p.coat }, null);
+    this.dressed(p);
   }
 
-  pub(p) { return { id: p.id, name: p.name, look: p.look, coat: p.coat, nights: p.nights, slot: p.slot, kills: p.kills, heads: p.heads, money: p.money, downs: p.downs, ready: p.ready, state: p.state, gone: p.gone, dmg: Math.round(p.dmg), earned: p.earned, built: p.built }; }
-  inv(p) { return { e: 'inv', money: p.money, guns: p.guns, mag: p.mag, res: p.res, cur: p.cur, goods: p.goods, armor: Math.round(p.armor), hp: Math.round(p.hp), rot: p.rot.map(Math.round), perks: p.perks, offer: p.offer, stock: this.stock, bag: p.bag, food: Math.ceil(p.food), water: Math.ceil(p.water), boon: boons(this, p), bed: p.bed, slept: p.slept === this.wave ? 1 : 0 }; }
+  /** Everybody sees what they wear and what is screwed to their guns. */
+  dressed(p) { this.emit({ e: 'dress', id: p.id, look: p.look, coat: p.coat, mods: p.mods }, null); }
+
+  pub(p) { return { id: p.id, name: p.name, look: p.look, coat: p.coat, nights: p.nights, slot: p.slot, kills: p.kills, heads: p.heads, money: p.money, downs: p.downs, mods: p.mods, ready: p.ready, state: p.state, gone: p.gone, dmg: Math.round(p.dmg), earned: p.earned, built: p.built }; }
+  inv(p) { return { e: 'inv', money: p.money, guns: p.guns, mag: p.mag, res: p.res, cur: p.cur, goods: p.goods, armor: Math.round(p.armor), hp: Math.round(p.hp), rot: p.rot.map(Math.round), perks: p.perks, offer: p.offer, mods: p.mods, parts: p.parts, stock: this.stock, bag: p.bag, food: Math.ceil(p.food), water: Math.ceil(p.water), boon: boons(this, p), bed: p.bed, slept: p.slept === this.wave ? 1 : 0 }; }
   sendInv(p) { this.emit(this.inv(p), p.id); }
   shareStock() { this.emit({ e: 'stock', s: this.stock }, null); }
   active() { return [...this.players.values()].filter((p) => !p.gone); }
@@ -142,7 +152,7 @@ export class Sim {
       e: 'init', you: id, phase: this.phase, left: this.left, wave: this.wave, hour: this.hour, stock: this.stock,
       players: [...this.players.values()].map((p) => this.pub(p)), pieces: [...this.build.all()].map(slim),
       drops: [...this.drops.values()].map((d) => (d.at ? { ...d, fall: Math.max(0, d.at - this.t) } : d)), omen: this.omen, felled: [...this.felled.keys()], caches: [...this.caches.values()], lore: this.lore, bounty: this.phase === 'night' ? this.bounty : null, pools: this.pools.map((q) => ({ ...q, left: q.until - this.t })),
-      boss: this.boss ? this.bossInfo() : null, inv: this.players.has(id) ? this.inv(this.players.get(id)) : null,
+      boss: this.boss ? this.bossInfo() : null, masks: [...this.zs.values()].filter((z) => z.mask).map((z) => [z.id, z.mask]), inv: this.players.has(id) ? this.inv(this.players.get(id)) : null,
     };
   }
 
@@ -205,6 +215,7 @@ export class Sim {
     useFelled(this.felled);
     for (const i of this.felled.keys()) { const T = buildWorld().trees[i]; this.nav.felled(T.x, T.z, this.felled); }
     for (const q of s.pieces) if (Object.hasOwn(R.PIECES, q.t)) this.build.add({ ...q });
+    for (const q of s.gone ?? []) if (Object.hasOwn(R.PIECES, q.t)) this.gone.set(keyOf(R.PIECES[q.t].slot, q.L, q.x, q.z, q.d), { ...q });
   }
 
   /** A new morning: what the sea left behind, and where they will come from. */
@@ -215,6 +226,11 @@ export class Sim {
     if (w >= 4) this.fronts.push(S - 1.4 - this.rnd() * 1.6);
     if (w >= 7) this.fronts.push(this.rnd() * 6.28);
     if (w >= 12) this.fronts.push(this.rnd() * 6.28);
+    // whoever always looks the same way has them at their back tonight
+    const [hx, hz, hn] = this.habit, one = hn > 12 && hyp(hx, hz) / hn > 0.55;
+    if (one && w >= 3) this.fronts.unshift(Math.atan2(-hz, -hx), Math.atan2(-hz, -hx) + 0.3);
+    this.back = one && w >= 3;
+    this.habit = [0, 0, 0];
     regrow(this);
     hideAway(this);
     this.after(4, () => { if (this.phase === 'day' && [...this.build.all()].some((o) => o.t === 'radio')) this.emit({ e: 'radio', ...this.forecast(), auto: 1 }, null); });
@@ -259,6 +275,7 @@ export class Sim {
     this.#phases(dt);
     this.#players(dt);
     if ((this.seasonT += dt) >= 0.5) { season(this, this.seasonT); this.seasonT = 0; }
+    if (this.phase !== 'lobby' && this.phase !== 'over') senses(this, dt);
     this.hot = this.phase === 'night' || this.phase === 'dusk';
     if (!this.hot) for (const z of this.zs.values()) if (z.awake) { this.hot = true; break; }
     if (this.hot) this.#nav();
@@ -340,8 +357,11 @@ export class Sim {
     const many = Math.round(R.waveCount(w, n) * (O?.count ?? 1)), sum = mix.reduce((a, m) => a + m[1], 0);
     this.queue = [];
     this.deaths = DEATHS();
-    this.last = false;
+    this.last = this.known = false;
     this.nightAt = this.t;
+    this.snuffAt = undefined;
+    this.shutT = 0;
+    for (const p of this.players.values()) { p.spot = p.ploy = p.caught = null; p.eyeT = -99; p.ployAt = undefined; }
     for (let i = 0; i < many; i++) {
       let r = this.rnd() * sum;
       for (const [k, c] of mix) if ((r -= c) <= 0) { this.queue.push(k); break; }
@@ -354,6 +374,7 @@ export class Sim {
     this.slain = 0;
     hire(this);
     for (const p of this.players.values()) p.winds = 0;
+    if (w >= 5 && !R.isBossWave(w) && (w === 5 || this.rnd() < 0.4)) this.after(24 + this.rnd() * 34, () => this.impostor());
     if (!this.crated && w > 1) this.after(18 + this.rnd() * 22, () => { if (this.phase === 'night') crate(this); });
     this.spawnT = 1.2;
     this.gap = clamp(44 / many, 0.4, 2.2);
@@ -383,6 +404,7 @@ export class Sim {
     this.bounty = null;
     offer(this);
     learn(this);
+    for (const o of this.build.all()) { if (o.toll) o.toll = Math.floor(o.toll * 0.6); if (o.off) { o.off = 0; this.emit({ e: 'lamp', id: o.id, v: 1 }, null); } }
     afraid(this, 0.45);
   }
 
@@ -421,6 +443,23 @@ export class Sim {
   }
 
   /** Where the next one wades ashore: along one of tonight's fronts, seen from the living. a: a bearing to insist on. */
+  /** Somebody comes out of the dark who looks like one of you. */
+  impostor() {
+    if (this.phase !== 'night' || this.last || this.zs.size >= R.MAX_ALIVE) return;
+    const l = this.living();
+    if (!l.length) return;
+    const p = l[(this.rnd() * l.length) | 0], at = spot(this, 26, 36, 22, p);
+    if (!at) return;
+    // the friend who is furthest away is the one you would be glad to see
+    const q = [...this.players.values()].filter((o) => o !== p && !o.gone).sort((a, b) => hyp(b.x - p.x, b.z - p.z) - hyp(a.x - p.x, a.z - p.z))[0];
+    const mask = q ? { l: q.look, c: q.coat, n: q.name, s: q.slot } : { l: (this.rnd() * 2) | 0, c: 'plain', n: 'Survivor', s: 3 };
+    this.total++;
+    const z = this.spawn('mimic', at.x, at.z, false, { mask });
+    z.aim = p.id;
+    z.aimAt = this.t + 20;
+    z.yaw = Math.atan2(p.x - at.x, p.z - at.z);
+  }
+
   landing(a = null) {
     const c = this.heart();
     for (let i = 0; i < 7; i++) {
@@ -465,7 +504,7 @@ export class Sim {
     if (!K.crawl && !K.heavy && !K.floats && !K.fours && !K.leads && this.rnd() < helmets(this)) o.helm = 1;
     flesh(o, K);
     this.zs.set(o.id, o);
-    this.emit({ e: 'spawn', id: o.id, k: KI[kind], x: +x.toFixed(2), z: +z.toFixed(2), rise: rise ? 1 : 0, look: o.look, s: +sc.toFixed(2) }, null);
+    this.emit({ e: 'spawn', id: o.id, k: KI[kind], x: +x.toFixed(2), z: +z.toFixed(2), rise: rise ? 1 : 0, look: o.look, s: +sc.toFixed(2), ...(o.mask ? { as: o.mask } : null) }, null);
     return o;
   }
 
@@ -476,19 +515,20 @@ export class Sim {
     const N = this.nav;
     if (N.busy) { N.step(4500); return; }
     if (!this.zs.size) return;
-    // the short way, the careful way and the way to the pantry take turns
+    // the short way, the careful way, the way to the pantry and the way through the wall take turns
     let k = -1;
-    for (let i = 0; i < 3 && k < 0; i++) { const q = (this.navN + i) % 3; if (this.t >= this.navT[q] && (q === 0 || (q === 1 ? this.clever : this.thieves))) k = q; }
+    for (let i = 0; i < 4 && k < 0; i++) { const q = (this.navN + i) % 4; if (this.t >= this.navT[q] && (q === 0 || (q === 1 ? this.clever : q === 2 ? this.thieves : this.big))) k = q; }
     if (k < 0) return;
     this.navN = k + 1;
-    this.navT[k] = this.t + [0.4, 0.6, 2][k];
+    this.navT[k] = this.t + [0.4, 0.6, 2, 0.6][k];
     const goals = [];
     if (k === 2) { for (const o of this.build.all()) if ((o.t === 'plot' && o.crop) || (o.store && Object.keys(o.store).length)) goals.push([N.id(o.cx, o.cy + 0.2, o.cz), o.t === 'plot' ? 0 : 30]); }
     for (const p of this.players.values()) {
       if (p.gone || p.state === 'dead') continue;
-      const n = N.id(p.x, p.y, p.z), pen = (p.state === 'down' ? 220 : 0) + (k === 2 ? 400 : 0);
+      const s = k === 3 || !p.spot ? p : p.spot; // where they believe you to be
+      const n = N.id(s.x, s.y, s.z), pen = (p.state === 'down' ? 220 : 0) + (k === 2 ? 400 : 0);
       goals.push([n, pen]);
-      if (p.y > groundY(p.x, p.z) + 1.9) goals.push([N.id(p.x, -9, p.z), 160 + pen]);
+      if (s.y > groundY(s.x, s.z) + 1.9) goals.push([N.id(s.x, -9, s.z), 160 + pen]);
     }
     if (!goals.length) return;
     N.sync();
@@ -509,13 +549,13 @@ export class Sim {
 
   /** Steer along the flow field. Sets z.tx/tz and z.wall when a piece bars the way. */
   steer(z) {
-    const N = this.nav, y = z.y;
+    const N = this.nav, y = z.y, strong = z.lap !== undefined || R.ZOMBIES[z.kind].breaks;
     z.wall = null;
-    let n = N.id(z.x, y, z.z), by = z.kind === 'thief' ? 2 : z.smart && z.wit < 0.85 ? 1 : 0;
+    let n = N.id(z.x, y, z.z), by = strong ? 3 : z.kind === 'thief' ? 2 : z.smart && z.wit < 0.85 ? 1 : 0;
     const q = Q;
     if (n < 0) return false;
     let m = N.next(n, by);
-    if (m < 0 && by) m = N.next(n, (by = 0));
+    if (m < 0 && by && !strong) m = N.next(n, (by = 0));
     if (m < 0) return false;
     if (N.nw) {
       z.wall = this.between(n, m);
@@ -528,8 +568,8 @@ export class Sim {
       N.xz(m, q);
       z.tx = q[0];
       z.tz = q[1];
-      if (z.jam > 1) z.wall = this.pieceNear(z, 0.8 + z.r);
-      if (z.jam > 3) { z.x = lerp(z.x, q[0], 0.4); z.z = lerp(z.z, q[1], 0.4); }
+      if (z.jam > 1) z.wall = this.pieceNear(z, 0.8 + z.r, true);
+      if (z.jam > 2) z.squeeze = this.t + 0.9; // between two stones that leave no room: for once they do not count
       return true;
     }
     for (let i = 0; i < 2; i++) {
@@ -561,7 +601,7 @@ export class Sim {
     const ox = z.x, oz = z.z;
     P2.x = z.x + Math.sin(z.yaw) * mv;
     P2.z = z.z + Math.cos(z.yaw) * mv;
-    pushStatic(P2, z.r, z.y, z.y + 1.2);
+    if (!(z.squeeze > this.t)) pushStatic(P2, z.r, z.y, z.y + 1.2);
     const touched = this.build.push(P2, z.r, z.y + 0.1, z.y + Math.min(z.h, 1.7), true);
     P2.x = clamp(P2.x, -HALF + 2, HALF - 2);
     P2.z = clamp(P2.z, -HALF + 2, HALF - 2);
@@ -580,8 +620,8 @@ export class Sim {
     if (sp > 0 && went < sp * dt * 0.25) {
       z.stuck += dt;
       if (z.stuck > 0.5) {
-        if (touched && touched.t !== 'spikes' && touched.t !== 'plot') z.wall = touched;
-        else { z.side = this.rnd() - 0.5; z.yaw += (this.rnd() - 0.5) * 2.4; }
+        if (touched && gives(z, touched)) z.wall = touched;
+        else { if (touched) z.bump = touched; z.side = this.rnd() - 0.5; z.yaw += (this.rnd() - 0.5) * 2.4; }
         z.stuck = 0;
       }
     } else z.stuck = Math.max(0, z.stuck - dt);
@@ -613,10 +653,11 @@ export class Sim {
     z.yaw = yaw;
   }
 
-  pieceNear(z, r) {
+  /** soft: only what this one could get through. */
+  pieceNear(z, r, soft = false) {
     let b = null, bd = r;
     this.build.around(z.x - r - 2, z.z - r - 2, z.x + r + 2, z.z + r + 2, (p) => {
-      if (p.t === 'spikes' || p.t === 'plot') return;
+      if (p.t === 'spikes' || p.t === 'plot' || (soft && !gives(z, p))) return;
       const d = hyp(p.cx - z.x, p.cz - z.z) + Math.abs(p.cy - z.y) * 0.8;
       if (d < bd + 1.5 && d - 1.5 < bd) { bd = d - 1.5; b = p; }
     });
@@ -678,7 +719,10 @@ export class Sim {
     }
     if (!boss) {
       z.hurtAt = this.t;
+      if (z.mask) unmask(this, z, p);
       if (z.guard && !z.awake) this.rouse(z, 9);
+      if (z.st === ST.frozen && how !== 'blast' && how !== 'fire') n *= 0.4; // like shooting at stone
+      if (p && how === 'gun' && !(z.sure > this.t)) { z.think = 0; if (!(this.t - p.eyeT < 2)) rumour(this, p, 5); } // it knows roughly where that came from
       if (p?.boon.strong && (how === 'gun' || how === 'melee')) n *= 1.15;
       if (z.shield > 0 && dir && part < 4 && how !== 'spikes' && how !== 'burst' && z.st !== ST.stagger && z.st !== ST.down) {
         const l = hyp(...dir) || 1;
@@ -770,9 +814,14 @@ export class Sim {
     this.zs.delete(z.id);
     this.slain++;
     if (this.phase === 'night' && z.lap === undefined) { count(this, how, head); dread(this, z.x, z.z); }
-    if (z.kind === 'alpha') leaderless(this, z, stun);
+    if (z.kind === 'alpha') { leaderless(this, z, stun); const k = by && this.players.get(by); if (k && this.salvage(k, 1)) this.sendInv(k); }
     if (how === 'tower' && this.tool) { this.tool.kills++; this.busyT.add(this.tool); }
-    const boss = z.lap !== undefined, w = this.wave;
+    const boss = z.lap !== undefined, w = this.wave, killer = by && this.players.get(by);
+    if (this.phase === 'night' && !boss) {
+      if (killer) { const dx = z.x - killer.x, dz = z.z - killer.z, l = hyp(dx, dz) || 1, H = this.habit; H[0] += dx / l; H[1] += dz / l; H[2]++; }
+      this.build.around(z.x - 4.5, z.z - 4.5, z.x + 4.5, z.z + 4.5, (o) => { if (R.SOFT.has(o.t) && hyp(o.cx - z.x, o.cz - z.z) < 4.2) o.toll = Math.min(40, (o.toll ?? 0) + 1); });
+      if (z.kind === 'wailer' && !z.wailed && killer) this.pay(killer, 70 * R.payScale(w), 'silenced');
+    }
     this.calm = Math.max(this.calm, this.t + (boss ? 6.5 : 1.2)); // let the last body fall before the sun comes up
     this.emit({ e: 'kill', id: z.id, by: by ?? 0, how, head: head ? 1 : 0, d: dir ? [+dir[0].toFixed(2), +dir[1].toFixed(2)] : null, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2) }, null);
     if (boss) {
@@ -786,6 +835,7 @@ export class Sim {
         this.pay(p, pay, 'boss');
         for (const g of Object.keys(p.guns)) if (R.WEAPONS[g].ammo) p.res[g] = Math.max(p.res[g] ?? 0, R.WEAPONS[g].start);
         if (p.state === 'down') this.#raise(p, false);
+        this.salvage(p, 4);
         this.sendInv(p);
       }
       this.emit({ e: 'bossdead', kind: z.kind, pay: Math.round(pay) }, null);
@@ -810,6 +860,15 @@ export class Sim {
     else if (z.kind === 'gunner' && this.rnd() < 0.4) this.#drop(z, 'ammo');
     else if (how !== 'spikes' && this.rnd() < 0.055) this.#drop(z);
     if (z.kind === 'firebug' && !(z.lost & 2)) this.pool('blaze', z.x, z.z, 1.7, 3, 26, by);
+  }
+
+  /** Parts for a gun. */
+  salvage(p, n) {
+    const k = Math.min(R.PARTS_MAX, p.parts + n) - p.parts;
+    if (!(k > 0)) return 0;
+    p.parts += k;
+    this.emit({ e: 'parts', n: k }, p.id);
+    return k;
   }
 
   #drop(z, kind = null, s = null) {
@@ -918,11 +977,13 @@ export class Sim {
     this.breakPiece(p, z ? [p.cx - z.x, p.cz - z.z] : null);
   }
 
-  breakPiece(p, dir) {
+  /** sold: taken down by its owner, so nobody will want it back. */
+  breakPiece(p, dir, sold = false) {
     this.build.remove(p);
     this.dirty.delete(p);
-    const l = [p.id];
-    for (const f of this.build.fallen()) { l.push(f.id); this.dirty.delete(f); }
+    const l = [p.id], miss = (o) => { this.gone.delete(o.k); this.gone.set(o.k, { t: o.t, m: o.m, L: o.L, x: o.x, z: o.z, d: o.d, r: o.r, f: o.f }); if (this.gone.size > 160) this.gone.delete(this.gone.keys().next().value); };
+    if (!sold) miss(p);
+    for (const f of this.build.fallen()) { l.push(f.id); this.dirty.delete(f); miss(f); }
     this.emit({ e: 'broke', l, d: dir ? [+dir[0].toFixed(1), +dir[1].toFixed(1)] : null }, null);
     this.navT.fill(0);
   }
@@ -930,6 +991,7 @@ export class Sim {
   /** Hurt pieces near a point. */
   smash(x, y, z, r, n) {
     const l = [];
+    n *= R.BREAK.smash;
     this.build.around(x - r - 2, z - r - 2, x + r + 2, z + r + 2, (p) => l.push(p));
     for (const p of l) {
       const d = hyp(p.cx - x, p.cz - z), v = Math.abs(p.cy + 1.2 - y);
@@ -1017,6 +1079,8 @@ export class Sim {
       if (B.fire) this.pool('blaze', q.x, q.z, B.r * 0.85, B.fire, 11);
       return;
     }
+    if (!q.tool) noise(this, q.x, q.y, q.z, R.LOUD.boom, this.players.get(q.by));
+    this.gun = q.gun ?? null;
     const who = this.players.get(q.by), bang = q.tool ? 0 : R.rank(who, 'bang'), Rb = B.r * (1 + 0.2 * bang);
     const lvl = q.kind === 'shell' ? who?.guns.launcher ?? 0 : 0, big = (1 + 0.25 * lvl) * (1 + 0.4 * bang), ws = R.hpScale(this.wave) ** (q.tool ? 0 : q.kind === 'shell' ? 0.25 : 0.7);
     this.tool = q.tool ?? null;
@@ -1028,7 +1092,7 @@ export class Sim {
       const n = q.dmg * big * ws * k * (z.lap !== undefined ? 0.75 : 1);
       if (!this.damage(z, n, q.by, q.tool ? 'tower' : 'blast', false, dir) && z.lap === undefined && !this.soaked) { shred(this, z, n, dir, who); if (n > z.max * 0.2) this.push(z, dir, 6 * k); }
     }
-    this.tool = null;
+    this.tool = this.gun = null;
     if (B.burn) this.pool('fire', q.x, q.z, Rb, B.burn, B.dps * (1 + 0.4 * bang), q.by);
   }
 
@@ -1050,7 +1114,7 @@ export class Sim {
         for (const p of this.living()) if (hyp(p.x - q.x, p.z - q.z) < q.r + 0.2 && Math.abs(p.y - q.y) < 1.1) this.hurt(p, q.dps * 0.25 * R.dmgScale(this.wave), null, 'burn');
         const l = [];
         this.build.around(q.x - 3, q.z - 3, q.x + 3, q.z + 3, (p) => { if ((p.m === 'wood' || p.t === 'plot') && hyp(p.cx - q.x, p.cz - q.z) < q.r + 1.3 && Math.abs(p.cy - q.y) < 2) l.push(p); });
-        for (const p of l) this.hitPiece(p, (p.t === 'plot' ? 9 : 16) * (0.6 + 0.4 * R.dmgScale(this.wave)), null);
+        for (const p of l) this.hitPiece(p, (p.t === 'plot' ? 9 : 16 * R.BREAK.fire) * (0.6 + 0.4 * R.dmgScale(this.wave)), null);
         if (q.by) for (const z of [...this.zs.values()]) if (hyp(z.x - q.x, z.z - q.z) < q.r + z.r && z.kind !== 'firebug' && z.st !== ST.under) { z.burn = Math.max(z.burn, 1.2); z.burnBy = q.by; }
       } else if (q.kind === 'fire') {
         for (const z of [...this.zs.values()]) if (hyp(z.x - q.x, z.z - q.z) < q.r + z.r && Math.abs(z.y - q.y) < 1.4 && z.st !== ST.gone) {
@@ -1146,8 +1210,8 @@ export class Sim {
 
   #loaded(p, w) {
     p.busy = null;
-    const W = R.WEAPONS[w], need = W.mag - (p.mag[w] ?? 0);
-    if (W.start === Infinity) p.mag[w] = W.mag;
+    const W = R.WEAPONS[w], full = R.magOf(p, w), need = Math.max(0, full - (p.mag[w] ?? 0));
+    if (W.start === Infinity) p.mag[w] = full;
     else {
       const n = Math.min(need, p.res[w] ?? 0);
       p.mag[w] = (p.mag[w] ?? 0) + n;
@@ -1172,7 +1236,7 @@ export class Sim {
       case 'melee': return this.#melee(p, m);
       case 'reload': {
         const W = R.WEAPONS[p.cur];
-        if (p.state !== 'alive' || p.busy?.k === 'reload' || (p.mag[p.cur] ?? 0) >= W.mag || (W.start !== Infinity && !(p.res[p.cur] > 0))) return;
+        if (p.state !== 'alive' || p.busy?.k === 'reload' || (p.mag[p.cur] ?? 0) >= R.magOf(p, p.cur) || (W.start !== Infinity && !(p.res[p.cur] > 0))) return;
         p.busy = { k: 'reload', w: p.cur, at: this.t + R.reloadTime(p.cur, p) - 0.12 };
         return;
       }
@@ -1292,31 +1356,44 @@ export class Sim {
     const l = hyp(...m.d) || 1, d = m.d.map((n) => n / l);
     const to = ok3(m.e) ? m.e : [m.o[0] + d[0] * 40, m.o[1] + d[1] * 40, m.o[2] + d[2] * 40];
     this.emit({ e: 'shot', id: p.id, w, to: to.map((n) => +n.toFixed(1)) }, null);
-    if (this.phase === 'day') for (const z of this.zs.values()) if (z.guard && !z.awake && hyp(z.x - p.x, z.z - p.z) < 26) this.rouse(z, 0);
+    const hush = R.fitted(p, w, 'hush');
+    if (!hush) p.flash = this.t;
+    noise(this, p.x, p.y, p.z, W.loud * (hush ? R.HUSHED : 1), p);
     if (W.projectile) {
       const B = R.BLASTS[W.projectile];
-      this.launch(W.projectile, m.o, d.map((n) => n * B.v), p.id);
+      this.launch(W.projectile, m.o, d.map((n) => n * B.v), p.id).gun = w;
       return;
     }
     if (m.s !== undefined) this.#swat(p, m.s | 0, m.o, d);
+    // one that goes past somebody quick is a warning to him
+    const struck = new Set(Array.isArray(m.h) ? m.h.slice(0, 8).map((h) => h[0]) : []);
+    if (!W.flame && !W.bolt) for (const z of this.zs.values()) {
+      if (z.lap !== undefined || struck.has(z.id) || this.t < (z.dashAt ?? 0)) continue;
+      const ux = z.x - m.o[0], uz = z.z - m.o[2], a = ux * d[0] + uz * d[2];
+      if (a < 2.5 || a > 32 || Math.abs(ux * d[2] - uz * d[0]) > 1.25 || !z.awake) continue;
+      if (this.rnd() < nimble(this, z, R.ZOMBIES[z.kind]) * 0.6) evade(this, z, p); else z.dashAt = this.t + 0.4;
+    }
     if (!Array.isArray(m.h)) return;
-    let left = W.pellets ?? W.pierce ?? 1, i = 0;
+    this.gun = w;
+    let left = W.pellets ?? (W.flame ? 7 : W.pierce ?? 1), i = 0;
     const lvl = p.guns[w], out = [];
     for (const h of m.h.slice(0, 8)) {
       const z = this.zs.get(h[0]);
-      const n = W.pellets ? clamp(h[2] | 0, 1, left) : 1;
+      const n = W.pellets ? clamp(h[2] | 0, 1, Math.max(1, left)) : 1;
       if (!z || left <= 0 || z.st === ST.gone) continue;
       left -= n;
       const dist = hyp(z.x - m.o[0], z.y + z.h * 0.5 - m.o[1], z.z - m.o[2]);
       if (dist > W.range * 1.15) continue;
-      const c = W.pellets ? 0.25 : 0;
+      const c = W.pellets || W.flame ? 0.28 : 0;
       const ux = z.x - m.o[0], uy = z.y + z.h * 0.5 - m.o[1], uz = z.z - m.o[2], a = ux * d[0] + uy * d[1] + uz * d[2];
       if (a < -0.6 || hyp(ux - d[0] * a, uy - d[1] * a, uz - d[2] * a) > z.r + z.h * 0.5 + 1.3 + dist * c) continue;
       const part = clamp(h[1] | 0, 0, 5), head = part === 1;
       let dmg = R.gunDamage(w, lvl) * R.falloff(w, dist) * (head ? W.head : 1) * n;
-      if (!W.pellets) dmg *= 0.75 ** i++;
+      if (!W.pellets && !W.flame) dmg *= 0.75 ** i++;
       const hp0 = z.hp, lost = z.lost, dir = [d[0], d[2]];
-      const dead = this.damage(z, dmg, p.id, 'gun', head, dir, part, W.limb), soaked = this.soaked;
+      const dead = this.damage(z, dmg, p.id, W.flame ? 'fire' : 'gun', head, dir, part, W.limb), soaked = this.soaked;
+      if (W.flame && !dead) { z.burn = Math.max(z.burn, 2.4); z.burnBy = p.id; if (z.lap === undefined && !R.ZOMBIES[z.kind].heavy) z.slow = Math.max(z.slow, 0.4); }
+      if (W.arc) leap(this, z, p, W.arc, dmg * 0.6, 7);
       if (!dead && !soaked && z.lap === undefined) {
         if (W.stagger && !R.ZOMBIES[z.kind].heavy && dmg > z.max * 0.12 && z.st !== ST.down) stun(this, z, 0.5);
         if (R.rank(p, 'frost')) z.slow = Math.max(z.slow, 0.6 * R.rank(p, 'frost'));
@@ -1325,6 +1402,7 @@ export class Sim {
       if (head && !soaked && R.rank(p, 'storm')) chain(this, z, p);
       out.push([h[0], Math.round(hp0 - z.hp), head ? 1 : 0, dead ? 1 : 0, soaked ? 1 : z.lost !== lost ? 2 : 0]);
     }
+    this.gun = null;
     if (out.length) this.emit({ e: 'hits', l: out }, p.id);
   }
 
@@ -1348,6 +1426,7 @@ export class Sim {
     if (p.held) p.fight += 2;
     this.emit({ e: 'swing', id: p.id }, null);
     const out = [], axe = p.goods.axe ? 1.35 : 1;
+    let quiet = false;
     const fx = Math.sin(m.yaw ?? p.yaw), fz = Math.cos(m.yaw ?? p.yaw);
     for (const z of [...this.zs.values()]) {
       const dx = z.x - p.x, dz = z.z - p.z, d = hyp(dx, dz);
@@ -1355,13 +1434,15 @@ export class Sim {
       if (!this.build.clear(p.x, p.y + 1.2, p.z, z.x, z.y + 1.2, z.z)) continue;
       // a blade swung at the shoulders finds an arm now and then
       const arm = z.lap === undefined && !z.low && this.rnd() < 0.35 ? 2 + ((this.rnd() * 2) | 0) : 0, lost = z.lost, dir = [dx, dz];
-      const hp0 = z.hp, dead = this.damage(z, R.MELEE.dmg * axe * R.hpScale(this.wave) ** 0.55, p.id, 'melee', false, dir, arm, 2), soaked = this.soaked;
+      // whoever does not know that you are there does not find out any more
+      const blind = z.lap === undefined && !R.ZOMBIES[z.kind].heavy && z.st !== ST.frozen && (z.guard && !z.awake ? true : !this.known && !(z.sure > this.t) && Math.abs(wrap(Math.atan2(-dx, -dz) - z.yaw)) > 1.4);
+      const hp0 = z.hp, dead = this.damage(z, R.MELEE.dmg * axe * R.hpScale(this.wave) ** (blind ? 1 : 0.55) * (blind ? 5 : 1), p.id, 'melee', false, dir, blind ? 0 : arm, 2), soaked = this.soaked;
+      if (blind && dead) { quiet = true; this.emit({ e: 'fx', k: 'stab', x: +z.x.toFixed(2), y: +(z.y + 1.2).toFixed(2), z: +z.z.toFixed(2), id: p.id }, null); }
       if (!dead && !soaked && z.lap === undefined && !R.ZOMBIES[z.kind].heavy) this.push(z, dir, 4);
       out.push([z.id, Math.round(hp0 - z.hp), 0, dead ? 1 : 0, soaked ? 1 : z.lost !== lost ? 2 : 0]);
       if (out.length >= 3) break;
     }
-    if (out.length) this.emit({ e: 'hits', l: out, m: 1 }, p.id);
-    else gather(this, p, fx, fz);
+    if (out.length) { this.emit({ e: 'hits', l: out, m: 1 }, p.id); if (!quiet) noise(this, p.x, p.y, p.z, R.LOUD.blade, p); } else if (gather(this, p, fx, fz)) noise(this, p.x, p.y, p.z, R.LOUD.chop, p);
   }
 
   no(p, s) { this.emit({ e: 'no', s }, p.id); }
@@ -1388,20 +1469,82 @@ export class Sim {
     const c = R.pieceCost(n.t, n.m, this.build.count(P.tower ? null : n.t)), a = this.#afford(p, c);
     if (a) return this.no(p, a);
     this.#charge(p, c);
+    this.#set(p, n);
+    noise(this, p.x, p.y, p.z, R.LOUD.hammer, p);
+  }
+
+  /** Put a piece where nothing stands in its way. */
+  #set(p, n, again = 0) {
+    const P = R.PIECES[n.t];
     n.by = p.id;
     p.built++;
     n.max = n.hp = this.#tough(p, n.t, n.m);
     n.b = this.build.base(n.t, n.L, n.x, n.z, n.d);
     const o = this.build.add(fresh(n));
+    this.gone.delete(o.k);
     // whatever grows there has to go
     if (n.L === 0) for (const i of treesNear(o.cx, o.cz, P.slot === 'E' ? 0.9 : 1.75)) if (P.slot !== 'E' || Math.abs(n.d ? buildWorld().trees[i].x - o.cx : buildWorld().trees[i].z - o.cz) < 0.75) fell(this, i, [this.rnd() - 0.5, this.rnd() - 0.5], p);
     this.navT.fill(0);
-    this.emit({ e: 'built', p: slim(o), by: p.id }, null);
+    this.emit({ e: 'built', p: slim(o), by: p.id, ...(again ? { re: again } : null) }, null);
+  }
+
+  /** What it takes to make a battered piece whole. */
+  #mending(o) {
+    const c = R.pieceCost(o.t, o.m), lost = 1 - o.hp / o.max;
+    return Object.fromEntries(R.MATS.filter((k) => c[k]).map((k) => [k, Math.max(1, Math.round(c[k] * lost * 0.6))]));
+  }
+
+  /**
+   * One word for everything the night has battered or torn down within reach, as far as the
+   * timber goes. asking: only say what it would take.
+   */
+  #mendAll(p, asking) {
+    if (p.state !== 'alive' || this.phase === 'over' || this.phase === 'lobby') return;
+    const have = { ...this.stock, cash: p.money }, need = { wood: 0, stone: 0, metal: 0, cash: 0 }, near = (x, z) => hyp(x - p.x, z - p.z) < 70;
+    const can = (c) => Object.keys(need).every((k) => (c[k] ?? 0) <= have[k] - need[k]), take = (c) => { for (const k in need) need[k] += c[k] ?? 0; };
+    const hurt = [...this.build.all()].filter((o) => o.hp < o.max * 0.995 && near(o.cx, o.cz)).sort((a, b) => a.hp / a.max - b.hp / b.max);
+    const back = [...this.gone].filter(([, q]) => near(q.x * 3 + 1.5, q.z * 3 + 1.5)), slot = (q) => q.L * 4 + (R.PIECES[q.t].slot === 'F' ? 0 : R.PIECES[q.t].slot === 'E' ? 1 : 2);
+    const price = (q) => Object.fromEntries(Object.entries(R.pieceCost(q.t, q.m, this.build.standing(q.t))).map(([k, n]) => [k, Math.ceil(n * 0.6)]));
+    if (asking) {
+      for (const o of hurt) take(this.#mending(o));
+      for (const [, q] of back) take(price(q));
+      return this.emit({ e: 'mend', q: 1, n: hurt.length, m: back.length, c: need }, p.id);
+    }
+    const l = [];
+    let left = 0, m = 0;
+    for (const o of hurt) {
+      const c = this.#mending(o);
+      if (!can(c)) { left++; continue; }
+      take(c);
+      o.hp = o.max;
+      this.dirty.delete(o);
+      l.push([o.id, o.hp]);
+    }
+    back.sort(([, a], [, b]) => slot(a) - slot(b));
+    for (let pass = 0, again = true; pass < 4 && again; pass++) { // some need others to stand on
+      again = false;
+      for (const [k, q] of back) {
+        if (!this.gone.has(k)) continue;
+        const why = this.build.why(q.t, q.L, q.x, q.z, q.d), c = price(q);
+        if (why === 'Something is already here') { this.gone.delete(k); continue; }
+        if (why || !can(c)) continue;
+        take(c);
+        this.#set(p, { ...q }, 1 + m++);
+        again = true;
+      }
+    }
+    left += back.filter(([k]) => this.gone.has(k)).length;
+    if (!l.length && !m) return this.no(p, left ? 'Not enough material' : 'Nothing needs repair');
+    this.#charge(p, need);
+    if (l.length) this.emit({ e: 'php', l, fix: 1 }, null);
+    this.emit({ e: 'mend', n: l.length, m, left, c: need }, p.id);
+    noise(this, p.x, p.y, p.z, R.LOUD.hammer, p);
   }
 
   #tough(p, t, m, lv = 1) { return Math.round(R.pieceHp(t, m, lv) * (1 + 0.4 * R.rank(p, 'mason'))); }
 
   #fix(p, m) {
+    if (m.k === 'all') return this.#mendAll(p, !!m.v);
     const o = this.build.byId.get(m.id);
     if (!o || p.state !== 'alive' || hyp(o.cx - p.x, o.cz - p.z) > 16) return;
     const P = R.PIECES[o.t], c = R.pieceCost(o.t, o.m);
@@ -1429,11 +1572,11 @@ export class Sim {
       const f = 0.6 * (o.lv ? 0.5 + 0.5 * (o.hp / o.max) : o.hp / o.max), c = o.lv ? worth(o) : R.pieceCost(o.t, o.m), back = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, Math.floor(v * f)]));
       if (o.store) for (const [k, n] of Object.entries(o.store)) { if (R.isItem(k)) bagAdd(p, k, n); else p.goods[k] = Math.min(R.GOODS[k].max, p.goods[k] + n); }
       this.#charge(p, back, -1);
-      this.breakPiece(o, null);
+      this.breakPiece(o, null, true);
     } else if (m.k === 'fix') {
       const lost = 1 - o.hp / o.max;
       if (lost < 0.01) return;
-      const need = Object.fromEntries(R.MATS.filter((k) => c[k]).map((k) => [k, Math.max(1, Math.round(c[k] * lost * 0.6))])), a = this.#afford(p, need);
+      const need = this.#mending(o), a = this.#afford(p, need);
       if (a) return this.no(p, a);
       this.#charge(p, need);
       o.hp = o.max;
@@ -1524,7 +1667,7 @@ export class Sim {
   // ------------------------------------------------------------ save games --
   save() {
     return {
-      v: SAVE, wave: this.wave, age: Math.round(this.age), omen: this.omen, stock: { ...this.stock }, lore: { ...this.lore }, chart: this.chart ? 1 : 0, felled: [...this.felled],
+      v: SAVE, wave: this.wave, age: Math.round(this.age), omen: this.omen, stock: { ...this.stock }, lore: { ...this.lore }, chart: this.chart ? 1 : 0, felled: [...this.felled], gone: [...this.gone.values()],
       pieces: [...this.build.all()].map(slim),
       players: [...this.players.values()].map((p) => ({ id: p.id, slot: p.slot, ...this.pocket(p) })),
     };
@@ -1532,7 +1675,7 @@ export class Sim {
 
   /** Everything that belongs to a survivor, wherever they go. */
   pocket(p) {
-    return { name: p.name, look: p.look, coat: p.coat, money: p.money, guns: { ...p.guns }, mag: { ...p.mag }, res: { ...p.res }, cur: p.cur, goods: { ...p.goods }, armor: p.armor, kills: p.kills, heads: p.heads, dmg: p.dmg, earned: p.earned, downs: p.downs, built: p.built, nights: p.nights, rot: [...p.rot], perks: { ...p.perks }, offer: p.offer ? [...p.offer] : null, food: Math.round(p.food), water: Math.round(p.water), bag: { ...p.bag }, boon: boons(this, p), bed: p.bed };
+    return { name: p.name, look: p.look, coat: p.coat, money: p.money, guns: { ...p.guns }, mag: { ...p.mag }, res: { ...p.res }, cur: p.cur, mods: structuredClone(p.mods), parts: p.parts, goods: { ...p.goods }, armor: p.armor, kills: p.kills, heads: p.heads, dmg: p.dmg, earned: p.earned, downs: p.downs, built: p.built, nights: p.nights, rot: [...p.rot], perks: { ...p.perks }, offer: p.offer ? [...p.offer] : null, food: Math.round(p.food), water: Math.round(p.water), bag: { ...p.bag }, boon: boons(this, p), bed: p.bed };
   }
 
   /** Go back to a saved morning, or to a new game when s is null. */
@@ -1585,7 +1728,7 @@ const ok3 = (a) => Array.isArray(a) && a.length === 3 && Number.isFinite(a[0] + 
 /** What a survivor carries from one evening to the next. */
 const belongings = (q) => {
   const { id, name, look, coat, slot, h, goods, ...rest } = structuredClone(q);
-  return { ...rest, goods: { ...R.KIT, ...goods } }; // camps saved before a thing existed still get one
+  return { ...rest, mods: R.goodMods(q.mods), parts: clamp(q.parts | 0, 0, R.PARTS_MAX), goods: { ...R.KIT, ...goods } }; // camps saved before a thing existed still get one
 };
 /** What a new piece holds on the day it is made. */
 const fresh = (n) => {
@@ -1595,7 +1738,7 @@ const fresh = (n) => {
   return n;
 };
 const slim = (p) => ({ id: p.id, t: p.t, m: p.m, L: p.L, x: p.x, z: p.z, d: p.d, r: p.r, f: p.f, hp: Math.ceil(p.hp), max: p.max, by: p.by, b: p.b ?? 60, ...(p.lv ? { lv: p.lv, aim: p.aim, kills: p.kills, am: Math.round(p.am) } : null),
-  ...(p.t === 'plot' ? { crop: p.crop ?? '', g: +(p.g ?? 0).toFixed(3), wet: Math.round(p.wet ?? 0), weed: p.weed ? 1 : 0, wt: Math.round(p.wt ?? 60) } : null), ...(p.t === 'barrel' ? { n: p.n ?? 0 } : null), ...(p.store ? { store: { ...p.store } } : null) });
+  ...(p.t === 'plot' ? { crop: p.crop ?? '', g: +(p.g ?? 0).toFixed(3), wet: Math.round(p.wet ?? 0), weed: p.weed ? 1 : 0, wt: Math.round(p.wt ?? 60) } : null), ...(p.t === 'barrel' ? { n: p.n ?? 0 } : null), ...(p.off ? { off: 1 } : null), ...(p.store ? { store: { ...p.store } } : null) });
 const SAVE = 3;
 /** Can this saved camp still be opened? The first version knew no wounds and no gifts; restore() fills them in. */
 export const goodSave = (s) => (s?.v === 1 || s?.v === 2 || s?.v === SAVE) && s.wave > 0 && Array.isArray(s.pieces) && s.players?.length > 0;

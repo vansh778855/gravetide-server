@@ -3,7 +3,7 @@ import { Sim } from '../shared/sim.js';
 import { NET, freeze, pack } from '../shared/codec.js';
 import { TICK, MAX_PLAYERS } from '../shared/rules.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
-import { cleanName, face, flat, goodUid, readKeep, sign } from './keep.js';
+import { COPY, cleanName, face, flat, goodUid, readKeep, sign, torn } from './keep.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, they read as 1 and 0
 const HOLD_SEAT = 600; // seconds a dropped player keeps their place
@@ -57,7 +57,7 @@ export class Room {
     if (!s) return null;
     const here = s.players.filter((p) => this.members.has(p.id)).map(({ id, slot, ...q }) => ({ h: this.members.get(id).h, ...q })), faces = new Set(here.map((p) => p.h));
     const all = [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12), names = [...new Set([...this.sim.active(), ...all].map((p) => p.name))].slice(0, 4);
-    const text = JSON.stringify({ v: 4, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, pieces: s.pieces.map(flat), players: all });
+    const text = JSON.stringify({ v: COPY, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, gone: (s.gone ?? []).map(torn), pieces: s.pieces.map(flat), players: all });
     return { names, wave: s.wave, age: s.age, text, sig: sign(text) };
   }
 

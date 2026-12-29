@@ -1,9 +1,9 @@
 /**
  * Flow fields toward the living and toward their food, over the whole island in 1.5 m
- * cells and over every raised floor. Walls cost more the stronger they are, so the dead take the open door
- * first and the weakest wall when there is none. The plain field is the short way; the
- * careful one also counts what the clever ones have learned to fear: towers, spikes and
- * the places where their kind fell.
+ * cells and over every raised floor. A door, a window or a barricade costs so much that the dead
+ * take any open way first; walls are no way at all, except for the big ones. The plain field is
+ * the short way; the careful one also counts what the clever ones have learned to fear: towers,
+ * spikes and the places where their kind fell; the strong one goes through walls.
  */
 import { groundY, slopeAt, collidersNear, buildWorld, CELL } from './island.js';
 import { LEVELS, STOREY, UP } from './build.js';
@@ -17,6 +17,7 @@ export const NN = N0 + HIGH;
 const BLOCK = 60000;
 const NB = 2048; // a power of two
 const WALL = 65535;
+const SOLID = 30000; // on top of what a wall costs those who can break it
 const TOP = 1016; // dearest single step without fear
 export const FEAR = 240; // and the most fear can add to it
 
@@ -80,8 +81,8 @@ export class Nav {
     this.link = new Int32Array(NN).fill(-1); // stairs, both directions
     this.sharp = new Uint8Array(NN); // extra cost of walking over spikes
     this.fear = new Uint8Array(N0); // what the careful ones add to it
-    // 0 the short way to the living, 1 the same for the careful, 2 to their food
-    this.way = [new Uint16Array(NN).fill(65535), new Uint16Array(NN).fill(65535), null];
+    // 0 the short way to the living, 1 the same for the careful, 2 to their food, 3 for those who break walls
+    this.way = [new Uint16Array(NN).fill(65535), new Uint16Array(NN).fill(65535), null, null];
     this.work = new Uint16Array(NN);
     this.head = new Int32Array(NB);
     this.qn = new Int32Array(NN * 4);
@@ -155,11 +156,11 @@ export class Nav {
     for (const p of this.b.all()) {
       const i0 = C0 + p.x * 2, j0 = C0 + p.z * 2;
       if (p.t === 'wall' || p.t === 'window' || p.t === 'door' || p.t === 'barricade') {
-        const w = p.t === 'barricade' ? 90 + Math.min(250, p.hp / 6) : 130 + Math.min(560, p.hp / 4.5);
+        const w = p.t === 'barricade' ? 200 + Math.min(250, p.hp / 6) : p.t === 'wall' ? SOLID + 330 + Math.min(560, p.hp / 4.5) : 260 + Math.min(500, p.hp / 4.5);
         for (let a = 0; a < 2; a++) if (p.d === 0) bar(wz, at(p.L, i0 + a, j0 - 1), w); else bar(wx, at(p.L, i0 - 1, j0 + a), w);
       } else if (p.t === 'spikes' || p.t === 'plot') { for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) { const n = at(p.L, i0 + a, j0 + b); if (n >= 0) sharp[n] = p.t === 'plot' ? 3 : 16; } } else if (p.t === 'floor' && p.L === 0 && p.boxes.length) {
         // a foundation too tall to step onto has to be torn down or walked around
-        const w = 130 + Math.min(560, p.hp / 4.5), low = (x, z) => groundY(x, z) < p.cy - 0.75, open = (x, z) => this.b.get('F', 0, x, z) === undefined;
+        const w = SOLID + 330 + Math.min(560, p.hp / 4.5), low = (x, z) => groundY(x, z) < p.cy - 0.75, open = (x, z) => this.b.get('F', 0, x, z) === undefined;
         for (let a = 0; a < 2; a++) {
           const u = p.cx - 0.75 + a * 1.5, v = p.cz - 0.75 + a * 1.5;
           if (open(p.x, p.z - 1) && low(u, p.cz - 1.7)) bar(wz, at(0, i0 + a, j0 - 1), w);
@@ -206,7 +207,7 @@ export class Nav {
     const free = FREE;
     for (let a = 0; a < 4; a++) {
       const c = this.#axis(n, a);
-      adj[o + a] = c < 0 ? WALL : Math.min(c, TOP);
+      adj[o + a] = c < 0 ? WALL : Math.min(c, TOP) + (this.solid ? SOLID : 0);
       free[a] = c >= 0 && !this.w;
     }
     for (let k = 0; k < 4; k++) {
@@ -233,6 +234,8 @@ export class Nav {
       wall = dir === 0 ? this.wx[n] : dir === 1 ? this.wx[t] : dir === 2 ? this.wz[n] : this.wz[t];
     }
     if (wall >= BLOCK) return -1;
+    this.solid = wall >= SOLID;
+    if (this.solid) wall -= SOLID;
     this.t = t;
     this.w = wall;
     return (n < N0 ? this.cost[t] : 10) + this.sharp[t] + wall;
@@ -267,7 +270,7 @@ export class Nav {
   /** Expand up to `budget` cells; true once the field is ready and live. */
   step(budget) {
     if (!this.busy) return false;
-    const { work, adj, head, qn, qk, qd, link, nb, sharp } = this, max = qn.length, fear = this.which === 1 ? this.fear : null, far = this.far;
+    const { work, adj, head, qn, qk, qd, link, nb, sharp } = this, max = qn.length, fear = this.which === 1 ? this.fear : null, strong = this.which === 3, far = this.far;
     let { cur, left, qc } = this;
     while (left > 0 && budget > 0) {
       const k = cur & (NB - 1), q = head[k];
@@ -282,8 +285,8 @@ export class Nav {
       for (let a = 0; a <= m; a++) {
         let t, e;
         if (a === m) { t = link[n]; if (t < 0) break; e = d + 14; } else {
-          const c = adj[o + a];
-          if (c === WALL) continue;
+          let c = adj[o + a];
+          if (c >= SOLID) { if (c === WALL || !strong) continue; c -= SOLID; }
           t = ground ? n + STEP0[a] : nb[(n - N0) * 4 + a];
           e = d + c;
         }
@@ -325,7 +328,7 @@ export class Nav {
     s[0] = s[1] = s[2] = s[3] = false;
     for (let a = 0; a < 4; a++) {
       const c = this.#axis(n, a);
-      if (c < 0) continue;
+      if (c < 0 || (this.solid && which !== 3)) continue;
       if (!this.w) s[a] = true;
       const v = D[this.t] + (this.w ? Math.min(c, TOP) - 10 : 0);
       if (v < best) { best = v; to = this.t; wall = this.w; }

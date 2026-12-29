@@ -128,6 +128,7 @@ export function loot(sim, p, c) {
     const g = p.cur;
     if (p.guns[g] < R.MAX_LEVEL) { p.guns[g]++; give('up', 1); } else { p.armor = 100; give('armor', 1); }
   } else if (!sim.chart && w > 1 && sim.rnd() < 0.3) { sim.chart = true; give('chart', 1); bury(sim); }
+  if (big || sim.rnd() < 0.5) { const n = Math.min(R.PARTS_MAX - p.parts, big ? 3 : 1); if (n > 0) { p.parts += n; give('parts', n); } }
   if (!p.goods.rod && sim.rnd() < 0.15) { p.goods.rod = 1; give('rod', 1); }
   sim.shareStock();
   sim.emit({ e: 'looted', id: c.id, by: p.id, l: got }, null);

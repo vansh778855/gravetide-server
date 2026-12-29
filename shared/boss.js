@@ -31,6 +31,17 @@ export function spawnBoss(sim, kind, lap) {
 export function bossHurt(sim, z, n, head, how) {
   if (z.hard > sim.t) n *= head ? 0.8 : 0.2;
   if (how === 'fire') n *= 0.6;
+  // it remembers what hurts it. A gun that has done too much of the work finds its skin grown over
+  const g = sim.gun;
+  if (g && (how === 'gun' || how === 'blast')) {
+    const T = (z.taste ??= {});
+    if (z.wary === g) n *= 0.45;
+    else {
+      T[g] = (T[g] ?? 0) + n;
+      if (z.wary && (z.relief += n) > z.max * 0.14) { z.wary = null; sim.emit({ e: 'wary', id: z.id, w: '' }, null); }
+      if (T[g] > z.max * 0.24) { T[g] = 0; z.relief = 0; z.wary = g; sim.emit({ e: 'wary', id: z.id, w: g }, null); }
+    }
+  }
   if (z.veil > sim.t) {
     z.veilHit = (z.veilHit ?? 0) + n;
     if (z.veilHit > z.max * 0.03) z.veil = 0;
@@ -94,7 +105,7 @@ const A = {
       const ox = z.x, oz = z.z;
       s.walk(z, z.x + Math.sin(z.yaw) * 5, z.z + Math.cos(z.yaw) * 5, 13, dt, 0);
       for (const p of s.living()) if (!z.hitSet.has(p.id) && hyp(p.x - z.x, p.z - z.z) < 1.7 && Math.abs(p.y - z.y) < 2) { z.hitSet.add(p.id); s.area((q) => q === p, z.dmg, z, 12, 5); }
-      if (z.wall) { const w = z.wall; z.wall = null; if (s.build.byId.get(w.id)) { s.hitPiece(w, 900, z); s.emit({ e: 'fx', k: 'crash', x: w.cx, y: w.cy + 1, z: w.cz, r: 2 }, null); } }
+      if (z.wall) { const w = z.wall; z.wall = null; if (s.build.byId.get(w.id)) { s.hitPiece(w, 900 * R.BREAK.wall, z); s.emit({ e: 'fx', k: 'crash', x: w.cx, y: w.cy + 1, z: w.cz, r: 2 }, null); } }
       if (hyp(z.x - ox, z.z - oz) < 13 * dt * 0.2) { s.smash(z.x + Math.sin(z.yaw), z.y + 1, z.z + Math.cos(z.yaw), 1.4, 600 * dt * 4); }
     },
   },
@@ -364,7 +375,7 @@ export function bossThink(sim, z, dt) {
     }
     if (z.step < when.length && z.t >= z.dur * when[z.step]) {
       z.step++;
-      if (z.prey === 'wall') { if (z.wall && sim.build.byId.get(z.wall.id)) sim.hitPiece(z.wall, (z.dmg * B.struct * 1.6) / when.length, z); }
+      if (z.prey === 'wall') { if (z.wall && sim.build.byId.get(z.wall.id)) sim.hitPiece(z.wall, (z.dmg * B.struct * 1.6 * R.BREAK.wall) / when.length, z); }
       sim.area((p) => { const ax = p.x - z.x, az = p.z - z.z, l = hyp(ax, az); return l < B.reach + far && Math.abs(p.y - z.y) < 2.6 && (l < 1.4 || Math.abs(wrap(Math.atan2(ax, az) - z.yaw)) < arc) && sim.build.clear(z.x, z.y + 1.4, z.z, p.x, p.y + 1.3, p.z); }, z.dmg * k, z, shove, 2.5, 'hit');
       if (z.move === 'flop') { sim.smash(z.x + Math.sin(z.yaw) * 1.5, z.y + 1, z.z + Math.cos(z.yaw) * 1.5, 2.4, 380); sim.pool('acid', z.x + Math.sin(z.yaw) * 1.6, z.z + Math.cos(z.yaw) * 1.6, 2.6, 4, 8); }
     }

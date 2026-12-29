@@ -7,7 +7,7 @@ import { ST, FLAG, KI, STATE } from './states.js';
 import { PHASES, GUNS, KINDS, BOSSES, TICK } from './rules.js';
 
 /** Raised whenever phones and servers of different age could no longer understand each other. */
-export const NET = 4;
+export const NET = 5;
 const PST = ['alive', 'down', 'dead'];
 /** What a survivor's hands are at; the number is what travels. */
 export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12 };
@@ -32,7 +32,7 @@ export function freeze(sim) {
   }
   for (const z of sim.zs.values()) {
     const share = z.hp / z.max;
-    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), z.st | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0) | (z.helm ? FLAG.helm : 0) | (z.shield > 0 ? FLAG.shield : 0) | (z.sack ? FLAG.sack : 0) | (z.led > t ? FLAG.led : 0) | (z.guard && !z.awake ? 0 : FLAG.awake), Math.max(0, Math.min(255, Math.ceil(share * 255))),
+    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), z.st | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0) | (z.helm ? FLAG.helm : 0) | (z.shield > 0 ? FLAG.shield : 0) | (z.mask ? FLAG.mask : 0) | (z.sure > t || sim.known ? FLAG.sure : 0) | (z.sack ? FLAG.sack : 0) | (z.led > t ? FLAG.led : 0) | (z.guard && !z.awake ? 0 : FLAG.awake), Math.max(0, Math.min(255, Math.ceil(share * 255))),
       z.lap !== undefined ? Math.max(0, Math.round(share * 65535)) : Math.min(4095, Math.round(z.scale * 1000)) | (z.lost << 12)]);
   }
   return { n: Math.round(t * TICK), h: [Math.max(0, PHASES.indexOf(sim.phase)), sim.wave, Math.min(65535, Math.max(0, Math.round(sim.left * 10))), Math.round((sim.hour % 48) * 100), sim.queue.length + sim.zs.size], ps, zs, ts: sim.tshots.flat() };

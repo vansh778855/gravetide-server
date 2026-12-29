@@ -186,6 +186,16 @@ const DO = {
     for (const [k, n] of Object.entries(C.bag ?? {})) if (pantry(sim, p, k) < n) return `You need ${n} ${R.itemName(k).toLowerCase()}`;
     at(sim, p, 'work', 1.6, { v: m.v });
   },
+  /** Screw something to the gun in their hands. */
+  fit(sim, p, m) {
+    const M = own(R.MODS, m.v) && R.MODS[m.v], o = sim.build.byId.get(m.id);
+    if (!M || !o || o.t !== 'bench' || !near(p, o, 3.4)) return 'Too far away';
+    if (!R.fits(p.cur, m.v)) return 'It does not fit this gun';
+    if (R.fitted(p, p.cur, m.v)) return 'It is on already';
+    if (p.parts < M.parts) return 'You need more gun parts';
+    if (sim.stock.metal < M.metal) return `Not enough ${R.MATERIALS.metal.name.toLowerCase()}`;
+    at(sim, p, 'work', 2.2, { v: m.v, fit: p.cur });
+  },
   listen(sim, p, m) {
     const o = sim.build.byId.get(m.id);
     if (!o || o.t !== 'radio' || !near(p, o, 3.6)) return 'Too far away';
@@ -272,6 +282,18 @@ const DONE = {
     sim.emit({ e: 'slept', id: p.id }, null);
   },
   work(sim, p, b) {
+    if (b.fit) {
+      const M = R.MODS[b.v];
+      if (p.parts < M.parts || sim.stock.metal < M.metal || R.fitted(p, b.fit, b.v)) return;
+      p.parts -= M.parts;
+      sim.stock.metal -= M.metal;
+      (p.mods[b.fit] ??= []).push(b.v);
+      sim.shareStock();
+      sim.dressed(p);
+      sim.emit({ e: 'fitted', id: p.id, w: b.fit, k: b.v }, null);
+      sim.sendInv(p);
+      return;
+    }
     const C = R.CRAFT[b.v];
     for (const k of R.MATS) if ((C.need[k] ?? 0) > sim.stock[k]) return;
     for (const [k, n] of Object.entries(C.bag ?? {})) if (pantry(sim, p, k) < n) return;
@@ -310,6 +332,15 @@ export function use(sim, p, m) {
   if (no) sim.no(p, no);
 }
 DO.stop = () => '';
+/** Put a lamp back on that somebody has seen to. */
+DO.light = (sim, p, m) => {
+  const o = sim.build.byId.get(m.id);
+  if (!o || o.t !== 'lamp' || !near(p, o, 2.8)) return 'Too far away';
+  if (!o.off) return '';
+  o.off = 0;
+  sim.emit({ e: 'lamp', id: o.id, v: 1 }, null);
+  return '';
+};
 
 // --------------------------------------------------------- timber and stone --
 /** A swing that met no corpse may meet a tree or a rock. Returns true when it did. */

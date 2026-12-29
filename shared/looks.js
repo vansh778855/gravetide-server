@@ -39,4 +39,6 @@ export const goodCoat = (v) => (own(COATS, v) ? v : 'plain');
 export const bodyOf = (look) => LOOKS[look]?.model ?? look;
 
 /** What survivors can call out. Only the number travels, so nobody can make anyone say anything else. */
+/** What the Mimic calls out. The first four when there are friends to copy, the rest when you are alone. */
+export const LURE = ['Over here!', 'Help me!', 'It is me', 'Wait for me', 'Is somebody there?', 'Please... help me', 'Do not shoot', 'I am hurt'];
 export const SAY = ['Over here!', 'Help me!', 'Behind you!', 'Get inside!', 'Need timber', 'Ready?', 'Well done!', 'Thank you'];

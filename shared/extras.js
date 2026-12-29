@@ -98,6 +98,7 @@ export function unpack(sim, p) {
   if (item === 'up') p.guns[gun]++;
   else if (item === 'armor') p.armor = 100;
   else p.goods[item] = Math.min(R.GOODS[item].max, p.goods[item] + 2);
+  sim.salvage(p, 2);
   for (const q of sim.active()) {
     sim.refill(q, 0.6);
     sim.pay(q, cash, 'crate');
@@ -108,6 +109,22 @@ export function unpack(sim, p) {
 
 // ----------------------------------------------------------------- lightning --
 /** Storm Caller: a headshot leaps on to the next ones. */
+/** Lightning that goes on to the ones who stand nearest. */
+export function leap(sim, z, p, n, dmg, reach) {
+  const at = [[f2(z.x), f2(z.y + z.h * 0.7), f2(z.z)]], done = new Set([z]);
+  for (let from = z; n-- > 0;) {
+    let best = null, bd = reach;
+    for (const q of sim.zs.values()) { if (done.has(q) || q.hp <= 0 || q.st === ST.gone || q.st === ST.under) continue; const d = hyp(q.x - from.x, q.z - from.z, q.y - from.y); if (d < bd) { bd = d; best = q; } }
+    if (!best) break;
+    done.add(best);
+    at.push([f2(best.x), f2(best.y + best.h * 0.6), f2(best.z)]);
+    sim.damage(best, dmg, p.id, 'storm', false, [best.x - from.x, best.z - from.z]);
+    from = best;
+    dmg *= 0.8;
+  }
+  if (at.length > 1) sim.emit({ e: 'fx', k: 'chain', l: at }, null);
+}
+
 export function chain(sim, z, p) {
   if (sim.t < p.zapAt) return;
   p.zapAt = sim.t + 0.4;

@@ -6,20 +6,41 @@ export const MAX_PLAYERS = 4;
 // ----------------------------------------------------------------- weapons --
 // spread and kick in degrees; fall: [full damage until, minimum from, minimum share]
 export const WEAPONS = {
-  pistol: { name: 'M9 Sentry', type: 'Sidearm', dmg: 26, rpm: 330, mag: 12, reload: 1.35, spread: 1.1, ads: 0.35, kick: 0.9, range: 70, fall: [16, 42, 0.55], limb: 0.95, head: 2.2, price: 0, start: Infinity, ammo: 0, zoom: 1.25, blurb: 'Never runs out of spare rounds.' },
-  revolver: { name: 'Judge .44', type: 'Sidearm', dmg: 95, rpm: 145, mag: 6, reload: 2.2, spread: 0.8, ads: 0.2, kick: 3.4, range: 90, fall: [26, 60, 0.6], limb: 1.5, head: 2.4, price: 800, start: 30, ammo: 24, ammoPrice: 60, zoom: 1.35, pierce: 2, blurb: 'Slow, loud and very final.' },
-  smg: { name: 'Viper 9', type: 'Submachine gun', dmg: 22, rpm: 850, mag: 32, reload: 1.7, spread: 1.9, ads: 0.8, kick: 0.55, range: 60, fall: [12, 34, 0.5], limb: 0.8, head: 1.9, price: 1000, start: 160, ammo: 96, ammoPrice: 70, auto: true, zoom: 1.25, blurb: 'Hoses down runners up close.' },
-  shotgun: { name: 'Breaker 12', type: 'Shotgun', dmg: 17, pellets: 9, rpm: 72, mag: 7, reload: 2.6, spread: 4.2, ads: 3.2, kick: 4.2, range: 32, fall: [7, 22, 0.25], limb: 1.5, head: 1.5, price: 1400, start: 35, ammo: 21, ammoPrice: 80, zoom: 1.2, stagger: 1, blurb: 'Clears a doorway in one pull.' },
-  rifle: { name: 'Ranger AR', type: 'Assault rifle', dmg: 36, rpm: 680, mag: 30, reload: 1.9, spread: 1.3, ads: 0.28, kick: 0.85, range: 110, fall: [32, 80, 0.6], limb: 1, head: 2.1, price: 2800, start: 180, ammo: 90, ammoPrice: 110, auto: true, zoom: 1.5, blurb: 'Does everything well.' },
-  sniper: { name: 'Longshot .308', type: 'Marksman rifle', dmg: 195, rpm: 50, mag: 5, reload: 2.5, spread: 2.6, ads: 0.03, kick: 5.2, range: 200, fall: [120, 200, 0.8], limb: 2, head: 2.8, price: 3800, start: 35, ammo: 20, ammoPrice: 120, zoom: 3.6, scope: true, pierce: 3, stagger: 1, blurb: 'Goes through three of them.' },
-  lmg: { name: 'Hailstorm', type: 'Machine gun', dmg: 34, rpm: 760, mag: 100, reload: 4.2, spread: 2.3, ads: 1.0, kick: 0.75, range: 90, fall: [28, 70, 0.6], limb: 0.95, head: 1.8, price: 6000, start: 300, ammo: 200, ammoPrice: 200, auto: true, zoom: 1.3, slow: 0.82, blurb: 'A hundred rounds of arguing.' },
-  launcher: { name: 'Thumper 40', type: 'Grenade launcher', dmg: 260, rpm: 58, mag: 6, reload: 3.4, spread: 0.5, ads: 0.3, kick: 4.6, range: 90, fall: [90, 90, 1], limb: 1, head: 1, price: 8500, start: 24, ammo: 12, ammoPrice: 320, zoom: 1.2, projectile: 'shell', blurb: 'For crowds. And for captains.' },
+  pistol: { name: 'M9 Sentry', type: 'Sidearm', loud: 34, dmg: 26, rpm: 330, mag: 12, reload: 1.35, spread: 1.1, ads: 0.35, kick: 0.9, range: 70, fall: [16, 42, 0.55], limb: 0.95, head: 2.2, price: 0, start: Infinity, ammo: 0, zoom: 1.25, blurb: 'Never runs out of spare rounds.' },
+  revolver: { name: 'Judge .44', type: 'Sidearm', loud: 48, dmg: 95, rpm: 145, mag: 6, reload: 2.2, spread: 0.8, ads: 0.2, kick: 3.4, range: 90, fall: [26, 60, 0.6], limb: 1.5, head: 2.4, price: 800, start: 30, ammo: 24, ammoPrice: 60, zoom: 1.35, pierce: 2, blurb: 'Slow, loud and very final.' },
+  sawnoff: { name: 'Twin Stub', type: 'Sidearm', loud: 54, dmg: 19, pellets: 14, rpm: 210, mag: 2, reload: 1.75, spread: 7.2, ads: 5.8, kick: 6, range: 20, fall: [4, 14, 0.15], limb: 1.6, head: 1.4, price: 900, start: 24, ammo: 16, ammoPrice: 60, zoom: 1.1, stagger: 1, blurb: 'Two barrels in one hand. Up close, only.' },
+  smg: { name: 'Viper 9', type: 'Submachine gun', loud: 38, dmg: 22, rpm: 850, mag: 32, reload: 1.7, spread: 1.9, ads: 0.8, kick: 0.55, range: 60, fall: [12, 34, 0.5], limb: 0.8, head: 1.9, price: 1000, start: 160, ammo: 96, ammoPrice: 70, auto: true, zoom: 1.25, blurb: 'Hoses down runners up close.' },
+  shotgun: { name: 'Breaker 12', type: 'Shotgun', loud: 52, dmg: 17, pellets: 9, rpm: 72, mag: 7, reload: 2.6, spread: 4.2, ads: 3.2, kick: 4.2, range: 32, fall: [7, 22, 0.25], limb: 1.5, head: 1.5, price: 1400, start: 35, ammo: 21, ammoPrice: 80, zoom: 1.2, stagger: 1, blurb: 'Clears a doorway in one pull.' },
+  crossbow: { name: 'Nightjar', type: 'Crossbow', loud: 7, dmg: 165, rpm: 66, mag: 5, reload: 2.8, spread: 1.5, ads: 0.08, kick: 1.3, range: 95, fall: [60, 95, 0.85], limb: 1.7, head: 3.2, price: 2200, start: 40, ammo: 20, ammoPrice: 90, zoom: 1.7, pierce: 2, stagger: 1, bolt: true, blurb: 'Silent. The next one never hears it.' },
+  rifle: { name: 'Ranger AR', type: 'Assault rifle', loud: 48, dmg: 36, rpm: 680, mag: 30, reload: 1.9, spread: 1.3, ads: 0.28, kick: 0.85, range: 110, fall: [32, 80, 0.6], limb: 1, head: 2.1, price: 2800, start: 180, ammo: 90, ammoPrice: 110, auto: true, zoom: 1.5, blurb: 'Does everything well.' },
+  dmr: { name: 'Sexton 14', type: 'Marksman rifle', loud: 55, dmg: 88, rpm: 260, mag: 12, reload: 2.1, spread: 1.8, ads: 0.06, kick: 2.2, range: 150, fall: [70, 140, 0.75], limb: 1.4, head: 2.6, price: 3300, start: 72, ammo: 36, ammoPrice: 110, zoom: 2.2, pierce: 2, blurb: 'One pull, one grave.' },
+  sniper: { name: 'Longshot .308', type: 'Sniper rifle', loud: 62, dmg: 195, rpm: 50, mag: 5, reload: 2.5, spread: 2.6, ads: 0.03, kick: 5.2, range: 200, fall: [120, 200, 0.8], limb: 2, head: 2.8, price: 3800, start: 35, ammo: 20, ammoPrice: 120, zoom: 3.6, scope: true, pierce: 3, stagger: 1, blurb: 'Goes through three of them.' },
+  autoshot: { name: 'Riot 20', type: 'Drum shotgun', loud: 54, dmg: 14, pellets: 8, rpm: 235, mag: 20, reload: 3.3, spread: 5, ads: 4, kick: 2.4, range: 30, fall: [7, 20, 0.25], limb: 1.3, head: 1.4, price: 5000, start: 100, ammo: 40, ammoPrice: 130, auto: true, zoom: 1.2, stagger: 1, blurb: 'Twenty shells without a pause.' },
+  flamer: { name: 'Brimstone', type: 'Flamethrower', loud: 26, dmg: 13, rpm: 600, mag: 90, reload: 3.4, spread: 5, ads: 4, kick: 0.1, range: 10.5, fall: [7, 10.5, 0.5], limb: 0.6, head: 1, price: 5400, start: 270, ammo: 180, ammoPrice: 150, auto: true, zoom: 1.1, slow: 0.92, flame: true, blurb: 'Burns everyone in front of you at once.' },
+  lmg: { name: 'Hailstorm', type: 'Machine gun', loud: 56, dmg: 34, rpm: 760, mag: 100, reload: 4.2, spread: 2.3, ads: 1.0, kick: 0.75, range: 90, fall: [28, 70, 0.6], limb: 0.95, head: 1.8, price: 6000, start: 300, ammo: 200, ammoPrice: 200, auto: true, zoom: 1.3, slow: 0.82, blurb: 'A hundred rounds of arguing.' },
+  launcher: { name: 'Thumper 40', type: 'Grenade launcher', loud: 40, dmg: 260, rpm: 58, mag: 6, reload: 3.4, spread: 0.5, ads: 0.3, kick: 4.6, range: 90, fall: [90, 90, 1], limb: 1, head: 1, price: 8500, start: 24, ammo: 12, ammoPrice: 320, zoom: 1.2, projectile: 'shell', blurb: 'For crowds. And for captains.' },
+  arc: { name: 'Storm Coil', type: 'Arc gun', loud: 40, dmg: 115, rpm: 130, mag: 20, reload: 2.6, spread: 0.9, ads: 0.4, kick: 1.4, range: 45, fall: [30, 45, 0.7], limb: 0.6, head: 1.5, price: 9500, start: 60, ammo: 40, ammoPrice: 260, zoom: 1.3, stagger: 1, arc: 3, blurb: 'Lightning that jumps to the three next to them.' },
 };
 export const GUNS = Object.keys(WEAPONS);
 /** What a bullet can hit. Limbs are numbered the same way everywhere. */
 export const PART = { torso: 0, head: 1, armL: 2, armR: 3, legL: 4, legR: 5 };
 export const LIMBS = ['left arm', 'right arm', 'left leg', 'right leg'];
 export const oneHanded = (w) => WEAPONS[w].type === 'Sidearm';
+/** Is this part screwed to that gun of theirs? */
+export const fitted = (p, w, k) => !!p?.mods?.[w]?.includes(k);
+/** What can be screwed to a gun at the workbench, once somebody has found the parts for it. */
+export const MODS = {
+  hush: { name: 'Silencer', parts: 3, metal: 10, blurb: 'They only hear it from close by, and see no flash.' },
+  laser: { name: 'Laser', parts: 2, metal: 6, blurb: 'Much steadier from the hip. You see where it will hit.' },
+  mag: { name: 'Big magazine', parts: 2, metal: 12, blurb: 'Half as many rounds again.' },
+};
+const FITS = { pistol: ['hush', 'laser', 'mag'], revolver: ['laser'], sawnoff: ['laser'], smg: ['hush', 'laser', 'mag'], shotgun: ['laser', 'mag'], crossbow: ['laser', 'mag'], rifle: ['hush', 'laser', 'mag'], dmr: ['hush', 'laser', 'mag'], sniper: ['hush', 'mag'], autoshot: ['laser', 'mag'], flamer: ['mag'], lmg: ['laser', 'mag'], launcher: ['laser'], arc: ['mag'] };
+export const fits = (w, k) => Object.hasOwn(FITS, w) && FITS[w].includes(k);
+export const PARTS_MAX = 20;
+/** Rounds in a full magazine of theirs. */
+export const magOf = (p, w) => (fitted(p, w, 'mag') ? Math.ceil(WEAPONS[w].mag * 1.5) : WEAPONS[w].mag);
+/** Only what makes sense, from a save or from the network. */
+export const goodMods = (m) => Object.fromEntries(Object.entries(m && typeof m === 'object' ? m : {}).filter(([w, l]) => Object.hasOwn(FITS, w) && Array.isArray(l)).map(([w, l]) => [w, FITS[w].filter((k) => l.includes(k))]).filter(([, l]) => l.length));
 export const MELEE = { dmg: 62, range: 2.3, arc: 0.45, time: 0.55, hit: 0.24 };
 export const MAX_LEVEL = 5;
 export const gunDamage = (id, lvl = 0) => WEAPONS[id].dmg * (1 + 0.25 * lvl);
@@ -133,28 +154,49 @@ export const pieceHp = (type, mat, lv = 1) => (PIECES[type].fixed ? Math.round(P
 // reach: distance of a swing; r: body radius; struct: multiplier against walls
 // skull: share of its health the head can take (none: one bullet ends it)
 // dodge: chance to sidestep when someone draws a bead; vault: climbs windows and barricades
+// breaks: goes through walls. The others only get through doors, windows and barricades
+// dash: chance to throw itself out of the line of fire
 export const ZOMBIES = {
   walker: { name: 'Walker', model: 'walker', hp: 70, spd: [1.45, 2.25], dmg: 9, pay: 12, r: 0.36, h: 1.8, reach: 1.45, cd: 1.0, scale: [0.95, 1.05] },
   fisher: { name: 'Fisherman', model: 'fisher', hp: 115, spd: [1.3, 1.8], dmg: 12, pay: 16, r: 0.4, h: 1.85, reach: 1.45, cd: 1.1, scale: [0.98, 1.08] },
   crawler: { name: 'Crawler', model: 'walker', hp: 48, spd: [0.85, 1.25], dmg: 8, pay: 10, r: 0.42, h: 0.7, reach: 1.35, cd: 1.0, scale: [0.95, 1.0], crawl: true },
-  runner: { name: 'Runner', model: 'runner', hp: 56, spd: [4.2, 5.0], dmg: 8, pay: 18, r: 0.34, h: 1.75, reach: 1.45, cd: 0.8, scale: [0.94, 1.02], run: true, dodge: 0.4, vault: true, tip: 'Never stops running. Climbs through windows.' },
+  runner: { name: 'Runner', model: 'runner', hp: 56, spd: [4.2, 5.0], dmg: 8, pay: 18, r: 0.34, h: 1.75, reach: 1.45, cd: 0.8, scale: [0.94, 1.02], run: true, dodge: 0.4, dash: 0.55, vault: true, tip: 'Never stops running. Climbs through windows.' },
   spitter: { name: 'Spitter', model: 'spitter', hp: 92, spd: [1.3, 1.7], dmg: 12, pay: 24, r: 0.4, h: 1.75, reach: 1.4, cd: 3.4, scale: [1, 1.06], ranged: 13, keep: 6.5, tip: 'Throws acid from far away. Keep moving.' },
-  brute: { name: 'Brute', model: 'brute', hp: 640, spd: [1.25, 1.5], dmg: 32, pay: 80, r: 0.62, h: 2.4, reach: 2.1, cd: 1.7, scale: [1.34, 1.44], struct: 3, heavy: true, skull: 0.24, tip: 'Thick skull, needs several headshots. Sidestep the charge.' },
-  stalker: { name: 'Stalker', model: 'stalker', hp: 66, spd: [6.2, 7.0], dmg: 10, pay: 30, r: 0.4, h: 1.2, reach: 1.55, cd: 1.0, scale: [0.98, 1.06], run: true, fours: true, dodge: 0.75, vault: true, leap: 8.5, tip: 'Faster than you, and it leaps. Shoot it while it crouches.' },
+  brute: { name: 'Brute', model: 'brute', hp: 640, spd: [1.25, 1.5], dmg: 32, pay: 80, r: 0.62, h: 2.4, reach: 2.1, cd: 1.7, scale: [1.34, 1.44], struct: 3, breaks: true, heavy: true, skull: 0.24, tip: 'Thick skull, needs several headshots. Sidestep the charge.' },
+  stalker: { name: 'Stalker', model: 'stalker', hp: 66, spd: [6.2, 7.0], dmg: 10, pay: 30, r: 0.4, h: 1.2, reach: 1.55, cd: 1.0, scale: [0.98, 1.06], run: true, fours: true, dodge: 0.75, dash: 0.8, vault: true, leap: 8.5, tip: 'Faster than you, and it leaps. Shoot it while it crouches.' },
   grappler: { name: 'Grappler', model: 'grappler', hp: 290, spd: [1.5, 1.8], dmg: 17, pay: 60, r: 0.5, h: 2.05, reach: 1.7, cd: 1.3, scale: [1.08, 1.15], struct: 1.6, skull: 0.24, hook: 15, tip: 'Hooks you and reels you in. Shoot off the hook arm.' },
   hexer: { name: 'Hexer', model: 'hexer', hp: 160, spd: [1.9, 2.3], dmg: 14, pay: 65, r: 0.4, h: 2.0, reach: 1.7, cd: 2.4, scale: [1.02, 1.1], magic: 24, keep: 9, floats: true, tip: 'Shields the others and opens portals. Kill it first.' },
   bloater: { name: 'Bloater', model: 'bloater', hp: 190, spd: [1.25, 1.55], dmg: 10, pay: 28, r: 0.55, h: 1.85, reach: 1.5, cd: 1.2, scale: [1.05, 1.14], bursts: true, tip: 'Blows up when shot in the belly. Let it reach its friends first.' },
   gunner: { name: 'Deserter', model: 'soldier', hp: 110, spd: [1.9, 2.3], dmg: 4.5, pay: 46, r: 0.36, h: 1.82, reach: 1.45, cd: 1.6, scale: [0.98, 1.04], rifle: 27, keep: 10.5, tip: 'A soldier who still remembers his rifle. Break his line of sight, or shoot off the gun arm.' },
   bulwark: { name: 'Bulwark', model: 'soldier', hp: 230, spd: [1.4, 1.6], dmg: 17, pay: 58, r: 0.46, h: 1.9, reach: 1.65, cd: 1.3, scale: [1.08, 1.14], shield: 480, struct: 2, tip: 'Its shield stops bullets and the others walk behind it. Go round it, aim at the legs, or use fire.' },
-  alpha: { name: 'Alpha', model: 'alpha', hp: 430, spd: [2.5, 2.9], dmg: 19, pay: 120, r: 0.45, h: 2.0, reach: 1.75, cd: 1.1, scale: [1.16, 1.24], skull: 0.3, struct: 1.6, dodge: 0.45, leads: 18, leap: 7, tip: 'It thinks for all of them. Kill it and the pack falls apart.' },
+  alpha: { name: 'Alpha', model: 'alpha', hp: 430, spd: [2.5, 2.9], dmg: 19, pay: 120, r: 0.45, h: 2.0, reach: 1.75, cd: 1.1, scale: [1.16, 1.24], skull: 0.3, struct: 1.6, dodge: 0.45, dash: 0.6, leads: 18, leap: 7, tip: 'It thinks for all of them. Kill it and the pack falls apart.' },
   digger: { name: 'Burrower', model: 'digger', hp: 135, spd: [1.7, 2.0], dmg: 13, pay: 40, r: 0.42, h: 1.5, reach: 1.55, cd: 1.0, scale: [1, 1.08], digs: true, tip: 'Walls mean nothing to it. Watch for earth that moves.' },
   firebug: { name: 'Arsonist', model: 'fisher', hp: 115, spd: [1.7, 2.0], dmg: 12, pay: 42, r: 0.4, h: 1.85, reach: 1.45, cd: 4.2, scale: [0.98, 1.05], hurls: 14, keep: 7, char: true, tip: 'Throws fire at timber and at crops. Stone does not burn.' },
-  thief: { name: 'Scavenger', model: 'runner', hp: 64, spd: [4.5, 5.1], dmg: 5, pay: 55, r: 0.34, h: 1.72, reach: 1.4, cd: 0.9, scale: [0.92, 0.98], run: true, dodge: 0.55, vault: true, steals: true, tip: 'It wants your food, not you. Drop it before it gets away.' },
+  thief: { name: 'Scavenger', model: 'runner', hp: 64, spd: [4.5, 5.1], dmg: 5, pay: 55, r: 0.34, h: 1.72, reach: 1.4, cd: 0.9, scale: [0.92, 0.98], run: true, dodge: 0.55, dash: 0.55, vault: true, steals: true, tip: 'It wants your food, not you. Drop it before it gets away.' },
+  wailer: { name: 'Wailer', model: 'wailer', hp: 95, spd: [2.4, 2.7], dmg: 9, pay: 62, r: 0.36, h: 2.0, reach: 1.5, cd: 1.2, scale: [1.0, 1.05], wails: 60, keep: 15, tip: 'It breathes in, then it screams, and every one of them comes. Kill it before it breathes in.' },
+  mimic: { name: 'Mimic', model: 'stalker', hp: 230, spd: [5.6, 6.2], dmg: 17, pay: 110, r: 0.4, h: 1.3, reach: 1.6, cd: 0.9, scale: [1.16, 1.22], run: true, fours: true, dash: 0.7, leap: 8, vault: true, masks: true, tip: 'It wears the face of a friend. A friend carries a torch and makes a sound when walking. This does not.' },
+  still: { name: 'Still One', model: 'guest', hp: 170, spd: [6.6, 7.2], dmg: 27, pay: 85, r: 0.38, h: 1.82, reach: 1.6, cd: 1.6, scale: [1.06, 1.12], still: 40, tip: 'It moves only while nobody looks at it. Keep your eyes on it, and do not blink.' },
 };
+/**
+ * What gives a survivor away, in metres. Seen: in the dark, by torch, with the beam on them, by
+ * lamplight, by the flash of a shot, by day. Heard: creeping, walking, running. grip: seconds the
+ * dead stay sure of a place; every, wrong: how often and how badly somebody guesses.
+ */
+export const SENSE = {
+  dark: 10, torch: 27, beam: 44, lamp: 22, flash: 46, day: 34, low: 0.6, creep: 2.4, walk: 7.5, run: 15,
+  wound: 0.45, smell: 13, hound: 30, dull: 2.5, clever: 4, grip: 2.6, after: 26, every: 14, wrong: 11, long: 330,
+};
+/** And how far the rest carries. */
+export const LOUD = { hammer: 20, chop: 22, blade: 6, boom: 62, door: 7, cry: 16 };
+/** What a silencer leaves of a shot. */
+export const HUSHED = 0.24;
+/** Doors, windows and barricades give way to anybody, though not quickly; walls only to the big ones. smash: blows of bosses and blasts. */
+export const SOFT = new Set(['door', 'window', 'barricade']);
+export const BREAK = { soft: 0.75, wall: 0.5, smash: 0.5, fire: 0.55 };
 /** Kinds that carry something in their hands. */
 export const RIFLE = { shots: 3, gap: 0.13, aim: 1.05, reload: 2.6, bursts: 3 };
 /** The night on which each new horror is sure to show itself. */
-export const DEBUT = { 2: ['runner'], 3: ['thief'], 4: ['spitter', 'stalker'], 5: ['gunner'], 6: ['alpha', 'bloater'], 7: ['grappler'], 8: ['bulwark'], 9: ['digger', 'hexer'], 11: ['brute'], 12: ['firebug'] };
+export const DEBUT = { 2: ['runner'], 3: ['thief'], 4: ['spitter', 'stalker'], 5: ['gunner', 'wailer'], 6: ['alpha', 'bloater'], 7: ['grappler'], 8: ['bulwark', 'still'], 9: ['digger', 'hexer'], 11: ['brute'], 12: ['firebug'] };
 export const BURST = { dmg: 30, r: 4.2, dead: 210, struct: 240 };
 export const WARD = { share: 0.55, len: 9 };
 export const KINDS = [...Object.keys(ZOMBIES), 'captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
@@ -213,6 +255,8 @@ export function waveMix(w) {
   on('bulwark', 8, 1.6, 0.26);
   on('digger', 9, 1.6, 0.3);
   on('firebug', 12, 1.3, 0.26);
+  on('wailer', 5, 0.8, 0.12);
+  on('still', 8, 0.9, 0.12);
   return m; // an alpha leads a pack; they are not drawn from the crowd
 }
 
@@ -258,7 +302,7 @@ export function lame(rot) {
   const d = (rot ?? [0, 0, 0, 0]).map((v) => v >= 100), arms = d[0] + d[1], legs = d[2] + d[3];
   return { arms, legs, off: d, wrong: d[1], spread: [1, 1.5, 2.6][arms], reload: [1, 1.5, 2.2][arms], speed: [1, 0.66, 0.42][legs] };
 }
-export const reloadTime = (w, p) => WEAPONS[w].reload * [1, 0.7, 0.55][rank(p, 'hands')] * lame(p.rot).reload * (p.boon?.rested ? 0.85 : 1);
+export const reloadTime = (w, p) => WEAPONS[w].reload * (fitted(p, w, 'mag') ? 1.12 : 1) * [1, 0.7, 0.55][rank(p, 'hands')] * lame(p.rot).reload * (p.boon?.rested ? 0.85 : 1);
 export const pace = (p) => (1 + 0.12 * rank(p, 'boots')) * lame(p.rot).speed * (p.boon?.rested ? 1.05 : 1);
 /** Health a survivor can have. */
 export const maxHp = (p) => (p?.boon?.hearty ? 125 : 100);
@@ -285,9 +329,9 @@ export const FIRST_DAY = 210;
 export const DUSK_LEN = 12;
 export const DAWN_LEN = 9;
 
-export const PLAYER = { hp: 100, r: 0.34, h: 1.8, walk: 3.6, run: 5.9, jump: 5.4, grav: 15, bleed: 26, revive: 3, reviveHp: 45, selfHeal: 3.2, medHeal: 70, armorMax: 100, armorTake: 0.6 };
+export const PLAYER = { hp: 100, r: 0.34, h: 1.8, walk: 3.6, run: 5.9, sneak: 1.85, jump: 5.4, grav: 15, bleed: 26, revive: 3, reviveHp: 45, selfHeal: 3.2, medHeal: 70, armorMax: 100, armorTake: 0.6 };
 /** Bits a client reports about its own survivor, passed on to the others. */
-export const PF = { ads: 1, sprint: 2, air: 4, ready: 8, build: 16, light: 32 };
+export const PF = { ads: 1, sprint: 2, air: 4, ready: 8, build: 16, light: 32, sneak: 64 };
 export const START = { money: 450, wood: 50, stone: 0, metal: 0 };
 export const KIT = { medkit: 1, serum: 1, grenade: 1, molotov: 0, axe: 0, rod: 0 };
 
@@ -352,5 +396,5 @@ export const CRAFT = {
 export const GATHER = { tree: 6, wood: 10, rock: 8, stone: 2 };
 export const FISHING = { wait: [2.5, 7], bite: 0.95, fish: 0.86 };
 /** Rain, by night and by day: 0 dry .. 1 storm. The sky and the crops ask the same question. */
-export const rainOn = (w, dark, omen) => (omen && dark ? 0 : dark && isBossWave(w) ? 1 : w % 10 === 6 ? 0.85 : w % 10 === 3 ? 0.35 : 0);
+export const rainOn = (w, dark, omen) => (omen && dark ? 0 : dark && isBossWave(w) ? 1 : dark && w % 10 === 4 ? 0.8 : [0, 0, 0, 0.35, 0, 0, 0.85, 0, 0.45, 0][w % 10]);
 export const COLORS = [0x3f7fd0, 0xd0662f, 0x4aa35a, 0xb9a23a];

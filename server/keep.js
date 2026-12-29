@@ -30,10 +30,13 @@ export const cleanName = (s) => {
 };
 
 // ------------------------------------------------------------------ writing --
-const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim', 'id', 'b', 'am'];
+const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim', 'id', 'b', 'am', 'off'], F4 = F.slice(0, 16), TORN = F.slice(0, 8);
+export const COPY = 5;
 /** What a piece holds: a farm bed its crop, a barrel its water, a cupboard its shelves. */
 const held = (p) => (p.t === 'plot' ? [p.crop ?? '', p.g ?? 0, p.wet ?? 0, p.weed ?? 0, p.wt ?? 60] : p.t === 'barrel' ? p.n ?? 0 : p.store ?? 0);
 export const flat = (p) => [...F.map((k) => p[k] ?? 0), held(p)];
+/** Something they tore down that one word can put back. */
+export const torn = (p) => TORN.map((k) => p[k] ?? 0);
 
 // ------------------------------------------------------------------ reading --
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
@@ -63,10 +66,10 @@ function readHeld(n, q) {
 
 function readPlayer(q) {
   if (!q || typeof q !== 'object') return null;
-  const guns = { pistol: 0, ...each(R.WEAPONS, q.guns, (v) => int(v, 0, R.MAX_LEVEL)) };
+  const guns = { pistol: 0, ...each(R.WEAPONS, q.guns, (v) => int(v, 0, R.MAX_LEVEL)) }, mods = Object.fromEntries(Object.entries(R.goodMods(q.mods)).filter(([k]) => own(guns, k)));
   return {
     h: String(q.h ?? '').slice(0, 16), name: cleanName(q.name), look: goodLook(q.look), coat: goodCoat(q.coat),
-    money: int(q.money, 0, 1e7), guns, mag: each(guns, q.mag, (v, k) => int(v, 0, R.WEAPONS[k].mag)), res: each(guns, q.res, (v) => int(v, 0, 5000)), cur: own(guns, q.cur) ? q.cur : 'pistol',
+    money: int(q.money, 0, 1e7), guns, mag: each(guns, q.mag, (v, k) => int(v, 0, R.magOf({ mods }, k))), res: each(guns, q.res, (v) => int(v, 0, 5000)), cur: own(guns, q.cur) ? q.cur : 'pistol', mods, parts: int(q.parts, 0, R.PARTS_MAX),
     goods: each(R.KIT, q.goods, (v, k) => int(v, 0, R.GOODS[k].max ?? 1)), armor: int(q.armor, 0, 100),
     kills: int(q.kills, 0, 1e6), heads: int(q.heads, 0, 1e6), dmg: int(q.dmg, 0, 1e10), earned: int(q.earned, 0, 1e9), downs: int(q.downs, 0, 1e5), built: int(q.built, 0, 1e6), nights: int(q.nights, 0, 9999),
     rot: [0, 1, 2, 3].map((i) => int(q.rot?.[i], 0, 100)), perks: each(R.PERKS, q.perks, (v) => int(v, 0, 2)),
@@ -82,12 +85,13 @@ export function readKeep(text, sig = '') {
   if (typeof text !== 'string' || text.length > MOST_TEXT) return null;
   let s;
   try { s = JSON.parse(text); } catch { return null; }
-  if (!s || (s.v !== 3 && s.v !== 4) || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
-  const b = new Build(), left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(F.map((k, i) => [k, a[i]])), has: a[F.length] })), pieces = [], ids = new Set();
+  if (!s || !(s.v >= 3 && s.v <= COPY) || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
+  const fs = s.v === COPY ? F : F4, b = new Build(), left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(fs.map((k, i) => [k, a[i]])), has: a[fs.length] })), pieces = [], ids = new Set();
+  const plain = (p) => { const P = R.PIECES[p.t]; return { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -BN, BN), z: int(p.z, -BN, BN), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0 }; };
   // storey by storey, floors before what stands on them, so that every piece finds its support
   const order = (p) => (p.L | 0) * 3 + (R.PIECES[p.t]?.slot === 'F' ? 0 : R.PIECES[p.t]?.slot === 'E' ? 1 : 2);
   left.filter((p) => own(R.PIECES, p.t)).sort((p, q) => order(p) - order(q)).forEach((p) => {
-    const P = R.PIECES[p.t], n = { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -BN, BN), z: int(p.z, -BN, BN), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0, by: int(p.by, 0, 9999) };
+    const n = { ...plain(p), by: int(p.by, 0, 9999), ...(p.off && p.t === 'lamp' ? { off: 1 } : null) };
     if (R.isTower(n.t)) { n.lv = int(p.lv, 1, R.TOWER_LEVELS); n.aim = int(p.aim, 0, R.AIMS.length - 1); n.am = int(p.am, 0, 100, 100); }
     if (b.why(n.t, n.L, n.x, n.z, n.d)) return;
     n.max = int(p.max, 1, R.pieceHp(n.t, n.m, n.lv) * 2);
@@ -104,6 +108,7 @@ export function readKeep(text, sig = '') {
     wave: int(s.wave, 1, 9999), omen: own(R.OMENS, s.omen) ? s.omen : null, stock: { wood: 0, stone: 0, metal: 0, ...each(R.MATERIALS, s.stock, (v) => int(v, 0, 1e5)) },
     age: int(s.age, 0, 1e8, int(s.wave, 1, 9999) * 120), chart: s.chart ? 1 : 0, lore: each(NOTHING(), s.lore, (v) => int(v, 0, 3)),
     felled: (Array.isArray(s.felled) ? s.felled : []).slice(0, 5000).filter((f) => Array.isArray(f) && Number.isInteger(f[0]) && f[0] >= 0 && f[0] < buildWorld().trees.length).map(([i, w]) => [i, int(w, 0, 9999)]),
+    gone: (Array.isArray(s.gone) ? s.gone : []).slice(0, 160).filter(Array.isArray).map((a) => Object.fromEntries(TORN.map((k, i) => [k, a[i]]))).filter((p) => own(R.PIECES, p.t)).map(plain),
     pieces, players: s.players.slice(0, 12).map(readPlayer).filter(Boolean),
   };
 }
