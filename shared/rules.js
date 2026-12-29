@@ -1,7 +1,7 @@
 /** Every number that shapes the game, shared by server and clients. */
 export const TITLE = 'GRAVETIDE';
 export const TICK = 20;
-export const MAX_PLAYERS = 4;
+export const MAX_PLAYERS = 6;
 
 // ----------------------------------------------------------------- weapons --
 // spread and kick in degrees; fall: [full damage until, minimum from, minimum share]
@@ -175,6 +175,9 @@ export const ZOMBIES = {
   thief: { name: 'Scavenger', model: 'runner', hp: 64, spd: [4.5, 5.1], dmg: 5, pay: 55, r: 0.34, h: 1.72, reach: 1.4, cd: 0.9, scale: [0.92, 0.98], run: true, dodge: 0.55, dash: 0.55, vault: true, steals: true, tip: 'It wants your food, not you. Drop it before it gets away.' },
   wailer: { name: 'Wailer', model: 'wailer', hp: 95, spd: [2.4, 2.7], dmg: 9, pay: 62, r: 0.36, h: 2.0, reach: 1.5, cd: 1.2, scale: [1.0, 1.05], wails: 60, keep: 15, tip: 'It breathes in, then it screams, and every one of them comes. Kill it before it breathes in.' },
   mimic: { name: 'Mimic', model: 'stalker', hp: 230, spd: [5.6, 6.2], dmg: 17, pay: 110, r: 0.4, h: 1.3, reach: 1.6, cd: 0.9, scale: [1.16, 1.22], run: true, fours: true, dash: 0.7, leap: 8, vault: true, masks: true, tip: 'It wears the face of a friend. A friend carries a torch and makes a sound when walking. This does not.' },
+  // the two that keep the towers. chief: no limb comes off, nothing staggers it; swing: seconds a blow takes
+  matron: { name: 'Sister Hollow', title: 'She never left the ward', model: 'matron', hp: 1500, spd: [2.35, 2.45], dmg: 21, pay: 420, r: 0.42, h: 2.2, reach: 1.85, cd: 1.1, scale: [1.14, 1.15], skull: 1, heavy: true, chief: true, swing: 1.05, leap: 7.5, wails: 24, tip: 'When the lamps go out she is behind you. Shoot the head, and never stand still in the dark.' },
+  porter: { name: 'The Night Porter', title: 'He carries everything down', model: 'porter', hp: 3300, spd: [1.7, 1.8], dmg: 30, pay: 900, r: 0.52, h: 2.55, reach: 2.2, cd: 1.5, scale: [1.3, 1.32], skull: 1, heavy: true, chief: true, swing: 1.45, hook: 13, tip: 'Keep a pillar between you and his hook. Step aside when he lowers his shoulder.' },
   still: { name: 'Still One', model: 'guest', hp: 170, spd: [6.6, 7.2], dmg: 27, pay: 85, r: 0.38, h: 1.82, reach: 1.6, cd: 1.6, scale: [1.06, 1.12], still: 40, tip: 'It moves only while nobody looks at it. Keep your eyes on it, and do not blink.' },
 };
 /**
@@ -231,12 +234,20 @@ export const dmgScale = (w) => 1 + 0.032 * (w - 1);
 export const payScale = (w) => 1 + 0.07 * (w - 1);
 export const speedScale = (w) => 1 + Math.min(0.32, 0.013 * (w - 1));
 export const clearBonus = (w) => 150 + 50 * w;
-export const crowdScale = (n) => 1 + 0.6 * (n - 1);
+/**
+ * What company costs. Every survivor beyond the first brings more of them, and they come
+ * tougher, hit harder, land in more places and bring more leaders. n: survivors at nightfall.
+ */
+export const crowdScale = (n) => 1 + 0.6 * (n - 1) - 0.15 * Math.max(0, n - 4);
 export const bossScale = (n) => 1 + 0.65 * (n - 1);
+export const toughScale = (n) => 1 + 0.04 * (n - 1);
+export const hitScale = (n) => 1 + 0.03 * (n - 1);
+export const moreLeaders = (n) => (n > 5 ? 2 : n > 2 ? 1 : 0);
 export const MAX_ALIVE = 48;
 
-export function waveCount(w, players) {
-  const n = Math.min(100, 10 + 2.9 * (w - 1)) * (isBossWave(w) ? 0.55 : 1);
+/** t: what the night is worth, where that is not its number (see the story) */
+export function waveCount(w, players, t = w) {
+  const n = Math.min(100, 10 + 2.9 * (t - 1)) * (isBossWave(w) ? 0.55 : 1);
   return Math.round(n * crowdScale(players));
 }
 export function waveMix(w) {
@@ -261,7 +272,7 @@ export function waveMix(w) {
 }
 
 /** Leaders on a night, each with a pack of its own. */
-export const alphas = (w) => (w < 6 ? 0 : w < 13 ? 1 : w < 22 ? 2 : 3);
+export const alphas = (w, n = 1) => (w < 6 ? 0 : (w < 13 ? 1 : w < 22 ? 2 : 3) + moreLeaders(n));
 
 // ------------------------------------------------------------ strange nights --
 /** Now and then the night itself is wrong. pay multiplies every kill. */
@@ -397,4 +408,6 @@ export const GATHER = { tree: 6, wood: 10, rock: 8, stone: 2 };
 export const FISHING = { wait: [2.5, 7], bite: 0.95, fish: 0.86 };
 /** Rain, by night and by day: 0 dry .. 1 storm. The sky and the crops ask the same question. */
 export const rainOn = (w, dark, omen) => (omen && dark ? 0 : dark && isBossWave(w) ? 1 : dark && w % 10 === 4 ? 0.8 : [0, 0, 0, 0.35, 0, 0, 0.85, 0, 0.45, 0][w % 10]);
-export const COLORS = [0x3f7fd0, 0xd0662f, 0x4aa35a, 0xb9a23a];
+/** What tells the survivors apart. */
+export const COLORS = [0x3f7fd0, 0xd0662f, 0x4aa35a, 0xb9a23a, 0xa45cc4, 0x35a7a5];
+export const colorOf = (slot) => COLORS[(slot ?? 0) % COLORS.length];

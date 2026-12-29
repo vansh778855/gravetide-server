@@ -3,7 +3,7 @@ import { Sim } from '../shared/sim.js';
 import { NET, freeze, pack } from '../shared/codec.js';
 import { TICK, MAX_PLAYERS } from '../shared/rules.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
-import { COPY, cleanName, face, flat, goodUid, readKeep, sign, torn } from './keep.js';
+import { COPY, MOST_SEATS, cleanName, face, flat, goodUid, readKeep, sign, torn } from './keep.js';
 
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, they read as 1 and 0
 const HOLD_SEAT = 600; // seconds a dropped player keeps their place
@@ -18,7 +18,7 @@ export { cleanName };
 
 /** One camp: a simulation and the sockets that watch it. */
 export class Room {
-  constructor(code, open, { onScore = () => {}, idle = KEEP_EMPTY } = {}) {
+  constructor(code, open, { onScore = () => {}, idle = KEEP_EMPTY, mode = 'endless' } = {}) {
     Object.assign(this, { code, open, onScore, idle, copyT: 0 }); // open: quick match may send strangers here
     this.members = new Map();
     this.seats = new Map(); // belongings of people who were here once, by face
@@ -27,7 +27,7 @@ export class Room {
     this.empty = 0;
     this.clean = true; // no copy of doubtful origin was ever loaded
     this.crew = 1; // most people who held a night together
-    this.sim = new Sim({ emit: (e, to) => this.#hear(e, to) });
+    this.sim = new Sim({ mode, emit: (e, to) => this.#hear(e, to) });
   }
 
   get online() { let n = 0; for (const m of this.members.values()) if (m.ws) n++; return n; }
@@ -43,7 +43,7 @@ export class Room {
 
   /** Everyone who stood here tonight has one more night to their name. */
   #score() {
-    if (!this.clean) return;
+    if (!this.clean || this.sim.mode === 'story') return; // the nights of the story are gentler ones
     for (const p of this.sim.active()) {
       const m = this.members.get(p.id);
       if (m?.h) this.onScore({ h: m.h, name: p.name, look: p.look, m: this.crew > 1 ? 'crew' : 'solo', w: p.nights, k: p.kills, p: p.heads });
@@ -56,9 +56,9 @@ export class Room {
     const s = this.sim.keepsake();
     if (!s) return null;
     const here = s.players.filter((p) => this.members.has(p.id)).map(({ id, slot, ...q }) => ({ h: this.members.get(id).h, ...q })), faces = new Set(here.map((p) => p.h));
-    const all = [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, 12), names = [...new Set([...this.sim.active(), ...all].map((p) => p.name))].slice(0, 4);
-    const text = JSON.stringify({ v: COPY, code: this.code, clean: this.clean, crew: this.crew, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, chart: s.chart, felled: s.felled, gone: (s.gone ?? []).map(torn), pieces: s.pieces.map(flat), players: all });
-    return { names, wave: s.wave, age: s.age, text, sig: sign(text) };
+    const all = [...here, ...[...this.seats].filter(([h]) => !faces.has(h)).map(([h, q]) => ({ ...q, h }))].slice(0, MOST_SEATS), names = [...new Set([...this.sim.active(), ...all].map((p) => p.name))].slice(0, MAX_PLAYERS);
+    const text = JSON.stringify({ v: COPY, code: this.code, clean: this.clean, crew: this.crew, mode: s.mode, story: s.story, wave: s.wave, age: s.age, omen: s.omen, stock: s.stock, lore: s.lore, haunt: s.haunt, box: s.box, chart: s.chart, felled: s.felled, gone: (s.gone ?? []).map(torn), pieces: s.pieces.map(flat), players: all });
+    return { names, mode: s.mode, wave: s.wave, age: s.age, text, sig: sign(text) };
   }
 
   /** Every phone gets the camp to keep; the server itself may forget it any time. */
@@ -181,7 +181,7 @@ export class Room {
 
   leave(m) {
     const p = this.sim.players.get(m.id);
-    if (p && m.h && this.seats.size < 12) this.seats.set(m.h, this.sim.pocket(p)); // should they ever come back
+    if (p && m.h && this.seats.size < MOST_SEATS) this.seats.set(m.h, this.sim.pocket(p)); // should they ever come back
     this.members.delete(m.id);
     this.sim.removePlayer(m.id);
     this.#crown();
@@ -234,12 +234,12 @@ export class Lobby {
   /** No room for more: too many camps with people in them, or the machine is out of breath. */
   get full() { let n = 0; for (const r of this.rooms.values()) if (r.online) n++; return n >= this.maxRooms || this.load > 0.75; }
 
-  create(open = false, want = '') {
+  create(open = false, want = '', mode = 'endless') {
     if (this.full) return null;
     if (this.rooms.size >= this.maxRooms) { const [c, r] = [...this.rooms].filter(([, q]) => !q.online).sort((a, b) => b[1].empty - a[1].empty)[0]; this.#close(c, r); }
     let code = want && !this.rooms.has(want) ? want : '';
     while (!code || this.rooms.has(code) || (code !== want && this.away.has(code))) code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
-    const r = new Room(code, open, { onScore: this.onScore, idle: this.idle });
+    const r = new Room(code, open, { onScore: this.onScore, idle: this.idle, mode });
     this.rooms.set(code, r);
     this.log(`camp ${code} opened${open ? ' to everyone' : ''}`);
     return r;
@@ -296,7 +296,7 @@ export class Lobby {
     if ((m.v ?? 0) !== NET) return { k: 'old', why: (m.v ?? 0) < NET ? 'Your game is older than the server. Install the newest Gravetide to play online.' : 'This server is older than your game. It has to be updated first.' };
     const join = String(m.join ?? '').toUpperCase();
     let r;
-    if (join === 'NEW') r = this.create(false);
+    if (join === 'NEW') r = this.create(false, '', m.mode === 'story' ? 'story' : 'endless');
     else if (join === 'QUICK') r = [...this.rooms.values()].filter((q) => q.open && !q.full && q.online && q.sim.phase !== 'over').sort((a, b) => a.sim.wave - b.sim.wave)[0] ?? this.create(true);
     else {
       r = this.rooms.get(join) ?? this.#unpack(join);

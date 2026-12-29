@@ -1,6 +1,6 @@
 /** The page behind a shared link: opens the app on the friend's phone and shows the code in case it does not. */
 const PAGE = (code, web) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${code ? `Camp ${code} · ` : ''}Gravetide</title>
-<meta property="og:title" content="${code ? `Join my camp in Gravetide: ${code}` : 'Gravetide'}"><meta property="og:description" content="Build a shelter by day. Hold it by night. Up to four survivors.">
+<meta property="og:title" content="${code ? `Join my camp in Gravetide: ${code}` : 'Gravetide'}"><meta property="og:description" content="Build a shelter by day. Hold it by night. Up to six survivors.">
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(120% 90% at 50% 0,#1c2b2c,#0c1011 62%);color:#efe7d3;font:500 18px/1.5 "Barlow Condensed","Roboto Condensed","Arial Narrow",system-ui,sans-serif;text-align:center}
 main{width:min(420px,100%)}h1{margin:0 0 4px;font-size:44px;letter-spacing:.12em;font-weight:800}p{margin:8px 0;color:#b9c4bd}b.code{display:block;margin:22px auto 6px;font-size:68px;line-height:1;letter-spacing:.22em;text-indent:.22em;color:#fff}

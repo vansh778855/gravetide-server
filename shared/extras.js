@@ -133,7 +133,7 @@ export function chain(sim, z, p) {
   if (!l.length) return;
   for (const q of l) {
     at.push([f2(q.x), f2(q.y + q.h * 0.6), f2(q.z)]);
-    sim.damage(q, 42 * R.hpScale(sim.wave) ** 0.8, p.id, 'storm', false, [q.x - z.x, q.z - z.z]);
+    sim.damage(q, 42 * R.hpScale(sim.tier) ** 0.8, p.id, 'storm', false, [q.x - z.x, q.z - z.z]);
   }
   sim.emit({ e: 'fx', k: 'chain', l: at }, null);
 }

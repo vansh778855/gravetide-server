@@ -7,6 +7,7 @@ import { PLACES, FIRE, groundY, slopeAt, inTheWay } from './island.js';
 import { ST } from './states.js';
 import { bagAdd } from './home.js';
 import * as R from './rules.js';
+import { found, swept } from './story.js';
 
 const hyp = Math.hypot, f2 = (n) => +n.toFixed(2);
 
@@ -53,9 +54,9 @@ export const helmets = (sim) => [0, 0.14, 0.25, 0.36][sim.lore.head];
 
 /** What the radio says about tonight. */
 export function forecast(sim) {
-  const m = crowd(sim), sum = m.reduce((a, q) => a + q[1], 0), n = R.waveCount(sim.wave, Math.max(1, sim.active().length));
+  const m = crowd(sim), sum = m.reduce((a, q) => a + q[1], 0), n = R.waveCount(sim.wave, Math.max(1, sim.active().length), sim.tier);
   const l = m.map(([k, v]) => [k, Math.max(1, Math.round((v / sum) * n))]).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  return { n, l, boss: R.isBossWave(sim.wave) ? R.bossFor(sim.wave) : '', omen: sim.omen ?? '', alpha: R.alphas(sim.wave), from: sim.fronts.map((a) => f2(a)), lore: { ...sim.lore }, rain: R.rainOn(sim.wave, true, sim.omen) };
+  return { n, l, boss: R.isBossWave(sim.wave) ? R.bossFor(sim.wave) : '', omen: sim.omen ?? '', alpha: R.alphas(sim.tier, sim.active().length), from: sim.fronts.map((a) => f2(a)), lore: { ...sim.lore }, rain: R.rainOn(sim.wave, true, sim.omen) };
 }
 
 // ----------------------------------------------------------------- chests --
@@ -70,12 +71,13 @@ function burial(sim) {
 
 /** Every morning a few places hold something again. */
 export function hideAway(sim) {
-  sim.caches.clear();
-  const l = [...PLACES], w = sim.wave, n = w === 1 ? 2 : Math.min(5, 3 + Math.floor(w / 5));
-  if (w === 1) { l.length = 0; l.push(PLACES.find((p) => p.id === 'ruin'), PLACES.find((p) => p.id === 'light')); }
+  for (const c of [...sim.caches.values()]) if (c.at !== 'den') sim.caches.delete(c.id); // what a tower gave up waits for whoever earned it
+  const l = PLACES.filter((p) => p.loot.length && !(sim.story && p.site && !swept(sim.story, p.site))), w = sim.wave, n = w === 1 ? 3 : Math.min(8, 5 + Math.floor(w / 5));
+  if (w === 1) { l.length = 0; for (const id of sim.story ? ['light', 'ruin', 'relay'] : ['petrol', 'house1', 'light']) l.push(PLACES.find((p) => p.id === id)); }
   for (let i = 0; i < n && l.length; i++) {
     const p = l.splice((sim.rnd() * l.length) | 0, 1)[0], [x, z] = p.loot[(sim.rnd() * p.loot.length) | 0];
-    const c = { id: (sim.cid = (sim.cid ?? 0) + 1), x, y: f2(groundY(x, z)), z, at: p.id, r: +(sim.rnd() * 6.28).toFixed(2) };
+    if ([...sim.caches.values()].some((c) => hyp(c.x - x, c.z - z) < 1.2)) continue;
+    const c = { id: (sim.cid = (sim.cid ?? 0) + 1), x, y: f2(p.site ? p.site.y : groundY(x, z)), z, at: p.id, r: +(sim.rnd() * 6.28).toFixed(2) };
     sim.caches.set(c.id, c);
     watch(sim, x, z, w === 1 ? 1 : Math.min(6, 1 + Math.floor(w / 3) + ((sim.rnd() * 2) | 0)));
   }
@@ -106,14 +108,14 @@ function watch(sim, x, z, n) {
 }
 
 /** Dusk: those who slept through the day get up with the rest. */
-export function wakeAll(sim) { for (const z of sim.zs.values()) if (z.guard) { z.guard = null; z.awake = true; if (z.st === ST.doze || z.st === ST.feign) { z.st = ST.getup; z.t = 0; z.dur = 0.95; } } }
+export function wakeAll(sim) { for (const z of sim.zs.values()) if (z.guard && !z.den) { z.guard = null; z.awake = true; if (z.st === ST.doze || z.st === ST.feign) { z.st = ST.getup; z.t = 0; z.dur = 0.95; } } }
 
 const some = (sim, l) => l[(sim.rnd() * l.length) | 0];
 /** What was in it. */
 export function loot(sim, p, c) {
   if (!c) return;
   sim.caches.delete(c.id);
-  const w = sim.wave, got = [], big = c.dig ? 1 : 0, rich = R.payScale(w);
+  const w = sim.wave, got = [], big = c.dig || c.rich ? 1 : 0, rich = R.payScale(w);
   const give = (k, n) => got.push([k, n]);
   const cash = Math.round(((big ? 420 : 70) + sim.rnd() * (big ? 260 : 70)) * rich / 10) * 10;
   give('cash', cash);
@@ -124,12 +126,13 @@ export function loot(sim, p, c) {
   const L = [() => seeds(3), () => { const n = bagAdd(p, 'beans', 2); if (n) give('beans', n); }, () => good(some(sim, ['medkit', 'serum']), 1), () => good(some(sim, ['grenade', 'molotov']), 2), () => mat('metal', 14 + w), () => mat('stone', 24 + w), () => { if (Object.keys(p.guns).some((k) => R.WEAPONS[k].ammo)) { sim.refill(p, 1); give('rounds', 1); } else mat('wood', 24 + w); }];
   for (let i = big ? 4 : 2; i > 0 && L.length; i--) L.splice((sim.rnd() * L.length) | 0, 1)[0]();
   if (big) {
-    sim.chart = false;
+    if (c.dig) sim.chart = false;
     const g = p.cur;
     if (p.guns[g] < R.MAX_LEVEL) { p.guns[g]++; give('up', 1); } else { p.armor = 100; give('armor', 1); }
   } else if (!sim.chart && w > 1 && sim.rnd() < 0.3) { sim.chart = true; give('chart', 1); bury(sim); }
-  if (big || sim.rnd() < 0.5) { const n = Math.min(R.PARTS_MAX - p.parts, big ? 3 : 1); if (n > 0) { p.parts += n; give('parts', n); } }
+  if (big || c.at === 'den' || sim.rnd() < 0.5) { const n = Math.min(R.PARTS_MAX - p.parts, big ? 3 : 1); if (n > 0) { p.parts += n; give('parts', n); } }
   if (!p.goods.rod && sim.rnd() < 0.15) { p.goods.rod = 1; give('rod', 1); }
+  if (c.part !== undefined) found(sim, p, c.part);
   sim.shareStock();
   sim.emit({ e: 'looted', id: c.id, by: p.id, l: got }, null);
   sim.emit({ e: 'caches', l: [...sim.caches.values()] }, null);

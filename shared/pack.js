@@ -199,7 +199,7 @@ function snuff(sim) {
 
 /** Shut up behind good walls they cannot reach you. So they send for something that can. */
 function siege(sim, shut, all) {
-  sim.shutT = shut >= 3 && shut > all * 0.5 ? (sim.shutT ?? 0) + 0.5 : Math.max(0, (sim.shutT ?? 0) - 1);
+  sim.shutT = shut >= 3 && shut > all * 0.5 && sim.living().some((p) => !p.tower) ? (sim.shutT ?? 0) + 0.5 : Math.max(0, (sim.shutT ?? 0) - 1);
   if (sim.shutT < 32 || sim.zs.size >= R.MAX_ALIVE) return;
   sim.shutT = 0;
   const n = (sim.shutN = (sim.shutN ?? 0) + 1), k = n % 2 ? 'digger' : 'brute', at = sim.landing();
@@ -214,10 +214,10 @@ function knock(sim) {
   if (sim.t < (sim.knockAt ?? 0)) return;
   sim.knockAt = sim.t + 0.8;
   const l = [];
-  for (const z of sim.zs.values()) if (z.st === ST.lurk && z.wall && z.t > 1 && !z.perch) l.push(z);
+  for (const z of sim.zs.values()) if (z.st === ST.lurk && (z.wall || z.bump) && z.t > 1 && !z.perch) l.push(z);
   if (!l.length) return;
-  const z = l[(sim.rnd() * l.length) | 0], w = z.wall;
-  if (!sim.build.byId.has(w.id)) return;
+  const z = l[(sim.rnd() * l.length) | 0], w = z.wall ?? z.bump;
+  if (!sim.build.byId.has(w.id) && w.as !== 'S') return;
   sim.knockAt = sim.t + 2.2 + sim.rnd() * 5;
   sim.emit({ e: 'fx', k: 'knock', id: w.id, by: z.id, x: +z.x.toFixed(1), y: +(z.y + 1.3).toFixed(1), z: +z.z.toFixed(1), n: sim.rnd() < 0.4 ? 3 : 1 }, null);
 }

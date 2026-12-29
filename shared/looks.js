@@ -31,6 +31,7 @@ export const COATS = {
   circuit: { name: 'Circuit', price: 260, note: 'Something in it is awake' },
   lava: { name: 'Lava', price: 350, note: 'Cracks that glow in the dark' },
   gold: { name: 'Gold', feat: { kills: 1000 }, note: 'Heavy, useless, wonderful' },
+  rescue: { name: 'Rescue Seven', feat: { outs: 1 }, note: 'For those who got away' },
 };
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
 /** Saves and phones from before the wardrobe said 0 or 1. */

@@ -1,8 +1,9 @@
 /** Five named bosses, one every tenth night, then again and stronger. */
 import { clamp } from './rng.js';
 import { groundY } from './island.js';
-import { ST, wrap, turn, KI } from './states.js';
+import { ST, wrap, turn, KI, absent } from './states.js';
 import { portal } from './extras.js';
+import { SITES } from './ruins.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot;
@@ -10,11 +11,11 @@ const hyp = Math.hypot;
 export function spawnBoss(sim, kind, lap) {
   const B = R.BOSSES[kind], n = Math.max(1, sim.active().length);
   const { x, z } = sim.landing(Math.PI / 2 + 0.12);
-  const hp = Math.round(B.hp * R.bossScale(n) * (1 + 0.9 * lap));
+  const hp = Math.round(B.hp * R.bossScale(n) * (1 + 0.9 * lap) * sim.mercy);
   const o = {
     id: 65001 + (sim.wave % 400), kind, lap, x, y: groundY(x, z), z, yaw: Math.PI, hp, max: hp, spd: B.spd, st: ST.move, t: 0, dur: 0, r: B.r, h: B.h, scale: B.scale,
     cd: 2, think: 0, tx: 0, tz: 0, by: new Map(), side: 0, stuck: 0, slow: 0, burn: 0, look: 0, wall: null, vx: 0, vz: 0,
-    dmg: B.dmg * (1 + 0.3 * lap), abil: {}, marks: [], step: 0, hard: 0, veil: 0, lost: 0, move: 'sweep', aim: 0, aimAt: 0, chain: 0,
+    dmg: B.dmg * (1 + 0.3 * lap) * sim.mercy ** 0.5, abil: {}, marks: [], step: 0, hard: 0, veil: 0, lost: 0, move: 'sweep', aim: 0, aimAt: 0, chain: 0,
   };
   for (const k of B.abilities) o.abil[k] = sim.t + 4 + sim.rnd() * 5;
   const marks = { captain: [0.75, 0.5, 0.25], motherrot: [0.8, 0.6, 0.4, 0.2], tideking: [0.8, 0.6, 0.4, 0.2] }[kind] ?? [];
@@ -242,7 +243,7 @@ const A = {
       if (z.step || z.t < 1.15) return;
       z.step = 1;
       for (const p of s.living()) {
-        if (!z.at.some(([x, y]) => hyp(p.x - x, p.z - y) < 2.9)) continue;
+        if (p.tower || !z.at.some(([x, y]) => hyp(p.x - x, p.z - y) < 2.9)) continue;
         s.emit({ e: 'grip', id: p.id, t: 1.5 }, null);
         s.hurt(p, z.dmg * 0.25, z, 'grip');
         s.after(1.5, () => { if (z.hp > 0 && p.state === 'alive') s.hurt(p, z.dmg * 0.6, z, 'grip'); });
@@ -256,7 +257,7 @@ const A = {
       if (z.step || z.t < 0.7) return;
       z.step = 1;
       s.emit({ e: 'fx', k: 'shriek', x: z.x, y: z.y + 2.8, z: z.z, r: 13 }, null);
-      for (const p of s.living()) if (hyp(p.x - z.x, p.z - z.z) < 13) { s.hurt(p, z.dmg * 0.3, z, 'shriek'); s.emit({ e: 'stun', t: 3 }, p.id); }
+      for (const p of s.living()) if (!p.tower && hyp(p.x - z.x, p.z - z.z) < 13) { s.hurt(p, z.dmg * 0.3, z, 'shriek'); s.emit({ e: 'stun', t: 3 }, p.id); }
     },
   },
   blink: {
@@ -266,7 +267,7 @@ const A = {
       if (z.step || z.t < 0.6) return;
       z.step = 1;
       const p = s.players.get(z.prey);
-      if (!p || p.state === 'dead') return;
+      if (!p || absent(p)) return;
       for (let i = 0; i < 6; i++) {
         const a = p.yaw + Math.PI + (i - 2) * 0.5, x = p.x + Math.sin(a) * 2.6, y = p.z + Math.cos(a) * 2.6;
         if (groundY(x, y) < -1.2 || !s.build.clear(p.x, p.y + 1, p.z, x, p.y + 1, y)) continue;
@@ -334,13 +335,37 @@ const A = {
   court: { mark: true, start(s, z) { go(z, ST.cast, 2.0); }, run(s, z) { if (!z.step && z.t > 0.6) { z.step = 1; const n = s.active().length; summon(s, z, ['brute', ...[...Array(5 + 2 * n)].map((_, i) => ['fisher', 'runner', 'spitter', 'walker'][i % 4])]); } } },
 };
 
+/** It does not fit through that door. So it stands before it, and sends others in. */
+function besiege(sim, z, dt, s, settle) {
+  const x = s.door.x + s.door.nx * 9, y = s.door.z + s.door.nz * 9, d = hyp(x - z.x, y - z.z), t = sim.t;
+  if (d > 2.5) {
+    z.st = ST.move;
+    if ((z.think -= dt) <= 0) {
+      z.think = 0.25;
+      const a = Math.atan2(x - z.x, y - z.z), round = Math.abs(z.x - s.cx) < s.w * 1.5 + 4 && Math.abs(z.z - s.cz) < s.d * 1.5 + 4 && !sim.build.clear(z.x, z.y + 1.4, z.z, x, z.y + 1.4, y);
+      if (round) { const o = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [s.cx + i * (s.w * 1.5 + 5), s.cz + j * (s.d * 1.5 + 5)]).filter(([i, j]) => sim.build.clear(z.x, z.y + 1.4, z.z, i, z.y + 1.4, j)).sort((p, q) => hyp(p[0] - x, p[1] - y) - hyp(q[0] - x, q[1] - y))[0]; z.tx = o ? o[0] : z.x + Math.sin(a + 1.4) * 6; z.tz = o ? o[1] : z.z + Math.cos(a + 1.4) * 6; } else { z.tx = x; z.tz = y; }
+      z.wall = null;
+    }
+    return sim.walk(z, z.tx, z.tz, z.spd * (d > 30 ? 2.2 : 1.2), dt, 3.2);
+  }
+  z.yaw = turn(z.yaw, Math.atan2(-s.door.nx, -s.door.nz), dt * 2);
+  if (z.st === ST.roar) {
+    if (!z.step && z.t > 0.7) { z.step = 1; summon(sim, z, [...Array(2 + 2 * sim.living().length)].map((_, i) => ['runner', 'walker', 'fisher'][i % 3])); }
+    if (z.t >= z.dur) { z.st = ST.idle; z.t = 0; }
+  } else {
+    z.st = ST.idle;
+    if (t > (z.sendAt ??= t + 5) && sim.abroad < 26) { z.sendAt = t + 19; go(z, ST.roar, 2); }
+  }
+  return settle();
+}
+
 export function bossThink(sim, z, dt) {
   const B = R.BOSSES[z.kind];
   z.t += dt;
   z.cd -= dt;
   if (z.burn > 0) {
     z.burn -= dt;
-    sim.damage(z, 40 * dt * R.hpScale(sim.wave) ** 0.4, z.burnBy, 'fire');
+    sim.damage(z, 40 * dt * R.hpScale(sim.tier) ** 0.4, z.burnBy, 'fire');
     if (z.hp <= 0) return;
   }
   if (z.kind === 'motherrot') {
@@ -365,6 +390,7 @@ export function bossThink(sim, z, dt) {
   const foe = sim.players.get(z.aim), near = sim.nearest(z.x, z.y, z.z);
   const tgt = foe && foe.state === 'alive' && !foe.gone && near && hyp(near.x - z.x, near.z - z.z) > B.reach && hyp(foe.x - z.x, foe.z - z.z) < 32 ? foe : near;
   if (!tgt) { z.st = ST.idle; return; }
+  if (tgt.tower && z.st !== ST.sweep) return besiege(sim, z, dt, SITES[tgt.tower - 1], settle);
   const dx = tgt.x - z.x, dz = tgt.z - z.z, d = hyp(dx, dz), dy = Math.abs(tgt.y - z.y);
 
   if (z.st === ST.sweep) {

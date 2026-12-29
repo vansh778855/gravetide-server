@@ -3,8 +3,10 @@
  * be cooked, caught, kept, made and gathered. The rules decide everything here; phones
  * only say what their survivor would like to do.
  */
+import { BOX, boxHere, ride } from './haunt.js';
 import { FIRE, groundY, atLagoon, waterAhead, treesNear, rockAhead, buildWorld } from './island.js';
 import * as R from './rules.js';
+import { board, call, mast, whole } from './story.js';
 
 const hyp = Math.hypot, f2 = (n) => +n.toFixed(2);
 const own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
@@ -26,7 +28,7 @@ function close(sim, p, t, r) { for (const o of sim.build.all()) if (o.t === t &&
 // ------------------------------------------------------- hunger and thirst --
 export function needs(sim, p, dt) {
   if (sim.phase === 'lobby' || sim.phase === 'over' || (sim.hold && sim.phase === 'day')) return;
-  const N = R.NEED, run = hyp(p.vx, p.vz) > 4.4 ? N.run : p.busy?.k === 'sleep' ? 0.4 : 1;
+  const N = R.NEED, run = (hyp(p.vx, p.vz) > 4.4 ? N.run : p.busy?.k === 'sleep' ? 0.4 : 1) * (sim.indoors && sim.phase === 'day' ? 0.5 : 1); // while the sun stands still, hunger nearly does
   p.food = Math.max(0, p.food - N.food * dt * run);
   p.water = Math.max(0, p.water - N.water * dt * run);
   const empty = (p.food <= 0 ? 1 : 0) + (p.water <= 0 ? 1 : 0);
@@ -56,7 +58,7 @@ export const growth = (o) => (o.crop && o.g < 1 ? (1 / R.CROPS[o.crop].grow) * (
 
 /** Beds grow, barrels fill. Twice a second is plenty. */
 export function season(sim, dt) {
-  if (sim.phase === 'lobby' || sim.phase === 'over' || (sim.hold && sim.phase === 'day')) return;
+  if (sim.phase === 'lobby' || sim.phase === 'over' || ((sim.hold || sim.indoors) && sim.phase === 'day')) return;
   const rain = R.rainOn(sim.wave, sim.phase === 'night', sim.omen);
   for (const o of sim.build.all()) {
     if (o.t === 'plot') {
@@ -220,13 +222,15 @@ const DO = {
   open(sim, p, m) {
     const c = sim.caches.get(m.id);
     if (!c || hyp(c.x - p.x, c.z - p.z) > 2.8 || Math.abs(c.y - p.y) > 2) return 'Too far away';
-    at(sim, p, 'open', c.dig ? 3 : 1.3, { id: c.id });
+    at(sim, p, 'open', c.dig ? 3 : c.rich ? 2.2 : 1.3, { id: c.id });
   },
+  /** The lift of a tower. v: the storey to stop at. */
+  lift(sim, p, m) { return ride(sim, p, m.v | 0); },
 };
 
 /** Between a survivor's pockets and a shelf. */
 function move(sim, p, m, way) {
-  const o = sim.build.byId.get(m.id), k = m.v, good = STOWED.includes(k);
+  const o = m.id === BOX ? boxHere(sim, p) : sim.build.byId.get(m.id), k = m.v, good = STOWED.includes(k);
   if (!o?.store || !near(p, o, 3.6)) return 'Too far away';
   if (typeof k !== 'string' || !(good || R.isItem(k))) return '';
   if (good && o.t !== 'chest') return 'Only food and seeds in here';
@@ -306,7 +310,12 @@ const DONE = {
   open(sim, p, b) { sim.loot(p, sim.caches.get(b.id)); },
 };
 /** Everything in here ends when the survivor walks away from it. */
-const STAY = new Set(['drink', 'cook', 'sleep', 'work', 'open', 'fish']);
+const STAY = new Set(['drink', 'cook', 'sleep', 'work', 'open', 'fish', 'mast', 'call']);
+// the radio, and the helicopter
+DO.mast = (sim, p) => mast(sim, p);
+DO.board = (sim, p) => board(sim, p);
+DONE.mast = (sim, p) => whole(sim, p);
+DONE.call = (sim, p) => call(sim, p);
 
 /** One tick of whatever a survivor's hands are at. */
 export function busy(sim, p) {

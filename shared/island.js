@@ -4,6 +4,8 @@
  * sending any of it over the network.
  */
 import { mulberry, fbm, vnoise, smooth, clamp, lerp } from './rng.js';
+import { SITES, levelled, builtUp, siteNear, dice, TOWERS_OLD } from './ruins.js';
+import { DESK, PAD, ROAD_W, along, pave } from './roads.js';
 
 export const SEED = 7;
 export const SEA = 0;
@@ -20,7 +22,7 @@ export const LIGHTHOUSE = { x: 13, z: -70, yaw: 0.2 };
 export const PIER = { x: 9, z: 70.5, yaw: 0 };
 export const WRECK = { x: 55, z: 51, yaw: -0.75 };
 /** Places worth the walk. r: ground kept clear of trees; loot: where a chest may stand. */
-export const PLACES = [
+const CLEARED = [
   { id: 'farm', name: 'Old farm', x: -98, z: 14, r: 15, y: 6.4, loot: [[-101.5, 9.5], [-90.5, 21]] },
   { id: 'army', name: 'Soldiers\u2019 camp', x: 99, z: -20, r: 14, y: 5.8, loot: [[104.5, -24.5], [93, -13]] },
   { id: 'graves', name: 'Graveyard', x: -92, z: -44, r: 13, y: 7.6, loot: [[-98, -49], [-86, -51]] },
@@ -30,6 +32,8 @@ export const PLACES = [
   { id: 'wreck', name: 'Wreck', x: WRECK.x, z: WRECK.z, r: 0, loot: [[47.5, 46.5]] },
   { id: 'light', name: 'Lighthouse', x: LIGHTHOUSE.x, z: LIGHTHOUSE.z, r: 0, loot: [[18.4, -66]] },
 ];
+/** The same with the old buildings. The towers keep their own treasures. */
+export const PLACES = [...CLEARED, ...SITES.map((s) => ({ id: s.id, name: s.name, x: s.cx, z: s.cz, r: 0, site: s, tower: s.kind === 'tower', loot: s.kind === 'tower' ? [] : s.lv.flatMap((q) => q.chests) }))];
 /** Fresh water, level with the sea so that one surface serves both. */
 export const LAGOON = { x: -58, z: 45, r: 11 };
 
@@ -107,12 +111,13 @@ function flat(h, x, z, cx, cz, r0, r1, y) {
   return w > 0 ? lerp(h, y, w) : h;
 }
 
-export function heightExact(x, z) {
+/** The ground as it was before anybody built on it. What grows on the island was sown by this one, and saved camps count on it. */
+function wild(x, z) {
   let h = rawHeight(x, z);
   h = flat(h, x, z, MARKET.x, MARKET.z, 9, 19, CAMP_Y);
   h = flat(h, x, z, 0, 0, 35, 47, CAMP_Y);
   h = flat(h, x, z, LIGHTHOUSE.x, LIGHTHOUSE.z, 5.2, 12, 14.6);
-  for (const p of PLACES) if (p.r) h = flat(h, x, z, p.x, p.z, p.r * 0.8, p.r * 1.9, p.y);
+  for (const p of CLEARED) if (p.r) h = flat(h, x, z, p.x, p.z, p.r * 0.8, p.r * 1.9, p.y);
   const q = Math.hypot(x - LAGOON.x, z - LAGOON.z) + 1.6 * vnoise(x * 0.16, z * 0.16, 71);
   if (q < LAGOON.r * 2.1) h = lerp(-1.75, h, smooth(LAGOON.r * 0.55, LAGOON.r * 1.75, q));
   const p = pathMask(x, z);
@@ -123,13 +128,28 @@ export function heightExact(x, z) {
 // ------------------------------------------------------------ height grid --
 export const GRID = 1.0;
 export const GN = Math.round((HALF * 2) / GRID) + 1;
-let H = null;
+let H = null, HW = null, ROAD = null;
 
 export function heightGrid() {
   if (H) return H;
-  H = new Float32Array(GN * GN);
-  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) H[j * GN + i] = heightExact(i * GRID - HALF, j * GRID - HALF);
+  HW = new Float32Array(GN * GN);
+  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) HW[j * GN + i] = wild(i * GRID - HALF, j * GRID - HALF);
+  H = HW.slice();
+  for (const s of SITES) {
+    const a = s.w * 1.5 + 12, b = s.d * 1.5 + 12;
+    for (let z = Math.floor(s.cz - b); z <= s.cz + b; z++) for (let x = Math.floor(s.cx - a); x <= s.cx + a; x++) { const k = (z + HALF) * GN + x + HALF; H[k] = levelled(HW[k], x, z); }
+  }
+  // the road comes last, and keeps off the walls
+  ROAD = pave(H, GN, GRID, -HALF, (x, z) => SITES.reduce((m, s) => Math.min(m, smooth(0.3, 2.3, Math.hypot(Math.max(0, Math.abs(x - s.cx) - s.w * 1.5), Math.max(0, Math.abs(z - s.cz) - s.d * 1.5)))), 1));
+  const e = Math.ceil(PAD.r + 5);
+  for (let z = Math.floor(PAD.z) - e; z <= PAD.z + e; z++) for (let x = Math.floor(PAD.x) - e; x <= PAD.x + e; x++) { const k = (z + HALF) * GN + x + HALF; H[k] = flat(H[k], x, z, PAD.x, PAD.z, PAD.r + 0.6, PAD.r + 5, PAD.y); }
   return H;
+}
+/** Metres to the middle of the nearest road, up to 7; 99 where there is none. */
+export function roadDist(x, z) {
+  if (!ROAD) heightGrid();
+  const i = Math.round((x + HALF) / GRID), j = Math.round((z + HALF) / GRID);
+  return i < 0 || j < 0 || i >= GN || j >= GN ? 99 : ROAD[j * GN + i];
 }
 
 /** Terrain height, matching the rendered triangles' vertices. */
@@ -151,9 +171,70 @@ export function slopeAt(x, z) {
 /** @typedef {{k:string,x:number,y:number,z:number,s:number,r:number,c?:number,h?:number}} Item */
 let world = null;
 
+/** From the wild ground to the levelled one: what stood where a building is now is gone, the rest is lifted along. */
+function settle(now, W) {
+  const old = H, lift = (o) => { H = old; const a = groundY(o.x, o.z); H = now; return groundY(o.x, o.z) - a; };
+  for (const l of [W.trees, W.rocks, W.brush, W.props]) for (const o of l) { if (!o.float) o.y += lift(o); if (l !== W.props && builtUp(o.x, o.z, l === W.brush ? 0.6 : 2.2)) o.gone = true; }
+  // the road is clear; here and there something has come up through it
+  for (const o of W.trees) if (roadDist(o.x, o.z) < ROAD_W + 1) o.gone = true;
+  for (const o of W.rocks) if (roadDist(o.x, o.z) < ROAD_W + 0.4 + o.s * (o.k[0] === 'c' ? 2.6 : 1)) o.gone = true;
+  W.brush.forEach((o, i) => { if (roadDist(o.x, o.z) < ROAD_W - 0.2 && dice(i, 8) < 0.9) o.gone = true; });
+  for (const l of [W.circles, W.boxes]) for (const o of l) { const d = lift(o); o.y0 += d; o.y1 += d; if ((o.t !== undefined && W.trees[o.t].gone) || (o.q !== undefined && W.rocks[o.q].gone)) o.gone = true; }
+  // room for a rotor
+  // the landing place: broad crowns have to keep clear of the blades
+  for (const [l, r] of [[W.trees, PAD.r + 2.8], [W.rocks, PAD.r + 1.4], [W.brush, PAD.r + 0.3]]) for (const o of l) if (Math.hypot(o.x - PAD.x, o.z - PAD.z) < r + (l === W.trees && o.k[0] === 't' ? 4.8 : 0)) o.gone = true;
+  for (const l of [W.circles, W.boxes]) for (const o of l) if ((o.t !== undefined && W.trees[o.t].gone) || (o.q !== undefined && W.rocks[o.q].gone)) o.gone = true;
+  // nothing green lasts long near the towers, and little of it elsewhere
+  W.trees.forEach((o, i) => { if (o.k[0] === 't' && dice(i, 5) < (TOWERS_OLD.some((s) => Math.hypot(o.x - s.cx, o.z - s.cz) < 34) ? 0.72 : roadDist(o.x, o.z) < 7 ? 0.4 : 0.15)) o.k = dice(i, 6) < 0.6 ? 'dead1' : 'dead2'; });
+  H = now;
+}
+
+/** [what, which road, metres along, metres beside its middle, turned by, nose up, leaning] */
+const LEFT = [
+  ['car2', 0, 27, 0.7, 0.5], ['car1', 0, 46.5, -1.2, 3.05], ['barrier', 0, 74.5, -1.5, 1.7], ['barrier', 0, 75.1, 0.5, 1.42], ['barrier', 0, 73.6, 2.6, 1.95], ['car2', 0, 78.5, -0.4, 0.35],
+  ['car3', 0, 95, 0.9, 0.14], ['car1', 0, 121, -1.0, -0.2], ['car3', 0, 148.5, -0.3, 0.62], ['car2', 0, 153.4, 0.4, 0.24], ['car1', 0, 157.8, -0.9, -0.5], ['car3', 0, 181, -2.7, -0.75, 0, 0.06],
+  ['car2', 0, 206, 0.2, 1.42], ['barrier', 0, 233, -1.2, 1.5], ['barrier', 0, 233.8, 1.1, 1.75], ['bus', 0, 275, 0.2, 0.15],
+  ['car1', 1, 15, 1.3, 0.12], ['car2', 1, 37, -0.8, -0.42], ['car3', 1, 90, -1.3, 2.9], ['car1', 2, 21, 1.4, 0.05], ['car3', 2, 41, -1.5, -0.3],
+  ['barrier', 3, 8, -1.9, 1.6], ['barrier', 3, 8.6, 0.2, 1.5], ['barrier', 3, 7.7, 2.2, 1.72], ['car2', 3, 13, -1.6, 0.4],
+];
+const HULK = { car: [0.86, 2.16, 1.4], ambulance: [0.98, 2.55, 2.1], bus: [1.2, 4.42, 2.75], barrier: [0.95, 0.24, 0.85] };
+
+/** Cars nobody came back for, poles with their wires, lamps that still burn. Returns where the wires hang: pairs of poles. */
+function wayside(put, lbox, circle) {
+  /** Stands as the ground does. */
+  const park = (k, x, z, yaw, up = 0, lean = 0) => {
+    const [hx, hz, h] = HULK[k.replace(/\d/, '')], c = Math.cos(yaw), s = Math.sin(yaw), g = (a, b) => groundY(x + a * c + b * s, z - a * s + b * c), q = hz * 0.65, p = hx * 0.85;
+    const f = g(0, q), b = g(0, -q), r = g(p, 0), l = g(-p, 0);
+    const o = put(k, x, z, yaw, 1, (f + b + r + l) / 4 - 0.03, { rx: Math.atan2(b - f, 2 * q) - up, rz: Math.atan2(r - l, 2 * p) + lean });
+    lbox(o, 0, 0, hx, hz, -0.6, h);
+    return o;
+  };
+  for (const [k, r, s, off, turn, up, lean] of LEFT) { const p = along(r, s, off); park(k, p.x, p.z, p.yaw + turn, up, lean); }
+  park('ambulance', -35.2, 27.4, -2.02);
+  park('car3', 40.35, 25.1, 0.07);
+  const pu = put('pumps', 37.7, 24, 0, 1, groundY(37.7, 24) - 0.02);
+  lbox(pu, 0, 0, 0.5, 1.8, 0, 1.75);
+  for (const [x, z, yaw] of [[-21.5, 28.6, 3.0], [-41.5, 28.2, 3.3], [-20.5, -28.6, 0.1], [-39.6, -28.4, -0.2], [42.0, 15.5, 1.4], [77.6, 4.6, -1.7], [-83.6, -5.6, 3.2]]) {
+    const o = put('streetlight', x, z, yaw, 1, groundY(x, z) - 0.03, { rz: (dice(x + 99, 3) - 0.5) * 0.14, rx: (dice(z + 99, 4) - 0.5) * 0.10 });
+    circle(x, z, 0.12, o.y - 1, o.y + 5);
+  }
+  const desk = put('radiodesk', DESK.x, DESK.z, DESK.yaw, 1, groundY(DESK.x, DESK.z) - 0.02);
+  lbox(desk, 0, 0, 0.78, 0.4, -0.3, 0.95);
+  const wires = [];
+  let last = null;
+  for (let i = 0; i < 9; i++) {
+    const p = along(0, 47 + i * 24.5, -3.7), o = put('pole', p.x, p.z, p.yaw, 1, groundY(p.x, p.z), { rz: (dice(i, 41) - 0.5) * 0.16, rx: (dice(i, 42) - 0.5) * 0.10 });
+    circle(p.x, p.z, 0.16, o.y - 1, o.y + 7);
+    if (last) wires.push([last, o]);
+    last = i === 4 ? null : o; // here they came down
+  }
+  return wires;
+}
+
 export function buildWorld() {
   if (world) return world;
-  heightGrid();
+  const now = heightGrid();
+  H = HW; // sown on the wild ground
   const R = mulberry(SEED * 7919);
   const trees = [], rocks = [], brush = [], props = [];
   const circles = []; // {x,z,r,y0,y1}
@@ -280,7 +361,7 @@ export function buildWorld() {
   }
 
   const far = (x, z, o, d) => Math.hypot(x - o.x, z - o.z) > d;
-  const open = (x, z, pad) => Math.hypot(x, z) > CAMP_R + 6 + pad && far(x, z, MARKET, 11.5 + pad) && far(x, z, LIGHTHOUSE, 8.5 + pad) && far(x, z, WRECK, 11 + pad) && far(x, z, { x: 17, z: -25 }, 6.5) && far(x, z, { x: -14, z: 68 }, 3.4 + pad) && far(x, z, LAGOON, LAGOON.r * 0.9 + pad) && PLACES.every((p) => !p.r || far(x, z, p, p.r + pad)) && pathMask(x, z) < 0.05 && !(Math.abs(x - PIER.x) < 5 && z > 60);
+  const open = (x, z, pad) => Math.hypot(x, z) > CAMP_R + 6 + pad && far(x, z, MARKET, 11.5 + pad) && far(x, z, LIGHTHOUSE, 8.5 + pad) && far(x, z, WRECK, 11 + pad) && far(x, z, { x: 17, z: -25 }, 6.5) && far(x, z, { x: -14, z: 68 }, 3.4 + pad) && far(x, z, LAGOON, LAGOON.r * 0.9 + pad) && CLEARED.every((p) => !p.r || far(x, z, p, p.r + pad)) && pathMask(x, z) < 0.05 && !(Math.abs(x - PIER.x) < 5 && z > 60);
 
   // big rocks: headland cliffs, points along the coast, a few inland
   const rock = (k, x, z, s, sink) => {
@@ -365,8 +446,29 @@ export function buildWorld() {
     brush.push({ k: 'reed', x, y: y - 0.04, z, s: 0.7 + R() * 0.7, r: R() * 6.283 });
   }
 
-  world = { trees, rocks, brush, props, circles, boxes, solids, pier };
-  world.hash = makeHash(circles, boxes);
+  settle(now, { trees, rocks, brush, props, circles, boxes });
+  const from = props.length, wires = wayside(put, lbox, circle);
+  // nothing grows where a wreck stands, or under the roof of the petrol station
+  const under = (o, pad) => (Math.abs(o.x - 37.6) < 4.6 && Math.abs(o.z - 24) < 4.6) || props.slice(from).some((p) => { const h = HULK[p.k.replace(/\d/, '')]; return h && Math.hypot(o.x - p.x, o.z - p.z) < (h[1] > 2.4 ? h[1] + 1.2 : h[1] * 0.8) + pad; });
+  for (const l of [trees, brush]) for (const o of l) if (!o.gone && under(o, l === trees ? 0.9 : 0.3)) o.gone = true;
+  for (const o of circles) if (o.t !== undefined && trees[o.t].gone) o.gone = true;
+  // younger wood, most of it dead before it was grown
+  for (let i = 0, n = 0; i < 700 && n < 66; i++) {
+    const a = dice(i, 21) * 6.283, rr = 34 + dice(i, 22) * (coastRadius(a) - 50), x = Math.cos(a) * rr, z = Math.sin(a) * rr, y = groundY(x, z);
+    if (y < 1.5 || !open(x, z, 1.4) || builtUp(x, z, 3.4) || roadDist(x, z) < 4.4 || Math.hypot(x - PAD.x, z - PAD.z) < PAD.r + 7.6 || slopeAt(x, z) > 0.7 || trees.some((o) => !o.gone && Math.hypot(o.x - x, o.z - z) < 3.3) || rocks.some((o) => !o.gone && Math.hypot(o.x - x, o.z - z) < 1.6 * o.s + 0.8)) continue;
+    const s = 0.8 + dice(i, 23) * 0.42, q = dice(i, 24), k = q < 0.40 ? 'dead1' : q < 0.66 ? 'dead2' : ['tree1', 'tree2', 'tree3'][Math.floor(dice(i, 25) * 3)];
+    trees.push({ k, x, y: y - 0.05, z, s, r: dice(i, 26) * 6.283 });
+    circle(x, z, (k[0] === 't' ? 0.34 : 0.26) * s, y - 1, y + 6, 2, { t: trees.length - 1 });
+    n++;
+  }
+  // where the land ends in the west and in the east it breaks off
+  for (let i = 0; i < 46; i++) {
+    const a = (i % 2 ? -0.12 : 3.06) + (dice(i, 31) - 0.5) * 1.5, rr = coastRadius(a) - 1.5 - dice(i, 32) * 8, x = Math.cos(a) * rr, z = Math.sin(a) * rr;
+    if (groundY(x, z) < 0.2 || !open(x, z, 0) || roadDist(x, z) < 8) continue;
+    rock(dice(i, 33) < 0.5 ? 'cliff1' : 'cliff2', x, z, 0.8 + dice(i, 34) * 0.9, 0.9);
+  }
+  world = { trees, rocks, brush: brush.filter((o) => !o.gone), props, wires, circles: circles.filter((o) => !o.gone), boxes, solids, pier };
+  world.hash = makeHash(world.circles, boxes);
   return world;
 }
 

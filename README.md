@@ -1,6 +1,6 @@
 # Gravetide server
 
-The meeting point for camps in Gravetide, a co-op survival game for up to four players. The game itself is not in here: only the server and the rules of the night.
+The meeting point for camps in Gravetide, a co-op survival game for up to six players. The game itself is not in here: only the server and the rules of the night.
 
 - Runs every camp (20 steps a second) and sends each phone only what changed.
 - Remembers nothing for good. Every phone keeps a signed copy of its camp and can open it again after the server has slept.

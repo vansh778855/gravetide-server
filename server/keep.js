@@ -10,6 +10,8 @@ import * as R from '../shared/rules.js';
 import { buildWorld } from '../shared/island.js';
 import { NOTHING } from '../shared/lore.js';
 import { STOWED } from '../shared/home.js';
+import { goodHaunt } from '../shared/haunt.js';
+import { goodStory } from '../shared/story.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
 
 /** Signs what the server hands out. The same after a restart when the host gives it something steady to hold on to. */
@@ -56,12 +58,13 @@ function readHeld(n, q) {
     n.weed = n.crop && a[3] ? 1 : 0;
     n.wt = int(a[4], 0, 600, 60);
   } else if (n.t === 'barrel') n.n = int(q, 0, R.BARREL.full, 2);
-  else if (P.store) {
-    const all = { ...larder(q, P.store), ...(n.t === 'chest' ? Object.fromEntries(STOWED.map((k) => [k, int(q?.[k], 0, P.store)]).filter(([, v]) => v > 0)) : null) };
-    let room = P.store;
-    n.store = {};
-    for (const [k, v] of Object.entries(all)) { const c = Math.min(room, v); if (c) { n.store[k] = c; room -= c; } }
-  }
+  else if (P.store) n.store = shelf(q, P.store, n.t === 'chest');
+}
+/** What lies on a shelf with room for so many. goods: does it take more than food? */
+function shelf(q, room, goods) {
+  const all = { ...larder(q, room), ...(goods ? Object.fromEntries(STOWED.map((k) => [k, int(q?.[k], 0, room)]).filter(([, v]) => v > 0)) : null) }, out = {};
+  for (const [k, v] of Object.entries(all)) { const c = Math.min(room, v); if (c) { out[k] = c; room -= c; } }
+  return out;
 }
 
 function readPlayer(q) {
@@ -78,6 +81,8 @@ function readPlayer(q) {
   };
 }
 
+/** People whose belongings a camp remembers. */
+export const MOST_SEATS = 18;
 /** A copy longer than this is not a camp. */
 export const MOST_TEXT = 420000;
 /** The camp in a copy, or null when it is not one. The third version knew no farms and no hunger. */
@@ -86,14 +91,15 @@ export function readKeep(text, sig = '') {
   let s;
   try { s = JSON.parse(text); } catch { return null; }
   if (!s || !(s.v >= 3 && s.v <= COPY) || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
-  const fs = s.v === COPY ? F : F4, b = new Build(), left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(fs.map((k, i) => [k, a[i]])), has: a[fs.length] })), pieces = [], ids = new Set();
+  const fs = s.v === COPY ? F : F4, b = new Build(), timber = { wood: 0, stone: 0, metal: 0 }, left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(fs.map((k, i) => [k, a[i]])), has: a[fs.length] })), pieces = [], ids = new Set();
   const plain = (p) => { const P = R.PIECES[p.t]; return { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -BN, BN), z: int(p.z, -BN, BN), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0 }; };
   // storey by storey, floors before what stands on them, so that every piece finds its support
   const order = (p) => (p.L | 0) * 3 + (R.PIECES[p.t]?.slot === 'F' ? 0 : R.PIECES[p.t]?.slot === 'E' ? 1 : 2);
   left.filter((p) => own(R.PIECES, p.t)).sort((p, q) => order(p) - order(q)).forEach((p) => {
     const n = { ...plain(p), by: int(p.by, 0, 9999), ...(p.off && p.t === 'lamp' ? { off: 1 } : null) };
     if (R.isTower(n.t)) { n.lv = int(p.lv, 1, R.TOWER_LEVELS); n.aim = int(p.aim, 0, R.AIMS.length - 1); n.am = int(p.am, 0, 100, 100); }
-    if (b.why(n.t, n.L, n.x, n.z, n.d)) return;
+    // the island has changed since: what cannot stand there any more comes back as material
+    if (b.why(n.t, n.L, n.x, n.z, n.d)) { if (!b.get(R.PIECES[n.t].slot, n.L, n.x, n.z, n.d)) for (const [k, v] of Object.entries(R.pieceCost(n.t, n.m))) if (k in timber) timber[k] += v; return; }
     n.max = int(p.max, 1, R.pieceHp(n.t, n.m, n.lv) * 2);
     n.hp = int(p.hp, 1, n.max);
     const at = b.base(n.t, n.L, n.x, n.z, n.d);
@@ -104,11 +110,11 @@ export function readKeep(text, sig = '') {
     b.add({ ...n });
   });
   return {
-    code: /^[A-HJ-NP-Z]{4}$/.test(s.code) ? s.code : '', open: false, clean: signed(text, sig) && s.clean !== false, crew: int(s.crew, 1, R.MAX_PLAYERS),
-    wave: int(s.wave, 1, 9999), omen: own(R.OMENS, s.omen) ? s.omen : null, stock: { wood: 0, stone: 0, metal: 0, ...each(R.MATERIALS, s.stock, (v) => int(v, 0, 1e5)) },
-    age: int(s.age, 0, 1e8, int(s.wave, 1, 9999) * 120), chart: s.chart ? 1 : 0, lore: each(NOTHING(), s.lore, (v) => int(v, 0, 3)),
+    code: /^[A-HJ-NP-Z]{4}$/.test(s.code) ? s.code : '', open: false, mode: s.mode === 'story' ? 'story' : 'endless', story: s.mode === 'story' ? goodStory(s.story, int(s.wave, 1, 9999)) : null, clean: signed(text, sig) && s.clean !== false, crew: int(s.crew, 1, R.MAX_PLAYERS),
+    wave: int(s.wave, 1, 9999), omen: own(R.OMENS, s.omen) ? s.omen : null, stock: { ...timber, ...each(R.MATERIALS, s.stock, (v, k) => int(v, 0, 1e5) + timber[k]) },
+    age: int(s.age, 0, 1e8, int(s.wave, 1, 9999) * 120), chart: s.chart ? 1 : 0, lore: each(NOTHING(), s.lore, (v) => int(v, 0, 3)), haunt: goodHaunt(s.haunt), box: shelf(s.box, R.PIECES.chest.store, true),
     felled: (Array.isArray(s.felled) ? s.felled : []).slice(0, 5000).filter((f) => Array.isArray(f) && Number.isInteger(f[0]) && f[0] >= 0 && f[0] < buildWorld().trees.length).map(([i, w]) => [i, int(w, 0, 9999)]),
     gone: (Array.isArray(s.gone) ? s.gone : []).slice(0, 160).filter(Array.isArray).map((a) => Object.fromEntries(TORN.map((k, i) => [k, a[i]]))).filter((p) => own(R.PIECES, p.t)).map(plain),
-    pieces, players: s.players.slice(0, 12).map(readPlayer).filter(Boolean),
+    pieces, players: s.players.slice(0, MOST_SEATS).map(readPlayer).filter(Boolean),
   };
 }

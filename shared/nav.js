@@ -6,13 +6,14 @@
  * spikes and the places where their kind fell; the strong one goes through walls.
  */
 import { groundY, slopeAt, collidersNear, buildWorld, CELL } from './island.js';
-import { LEVELS, STOREY, UP } from './build.js';
+import { LEVELS, OLDL, STOREY, UP } from './build.js';
+import { SITES, siteAt } from './ruins.js';
 
 export const NS = 1.5;
 export const NG = 224;
 export const NO = 168;
 const N0 = NG * NG;
-const HIGH = 6000; // raised cells at most
+const HIGH = 8600; // raised cells at most, those of the old buildings among them
 export const NN = N0 + HIGH;
 const BLOCK = 60000;
 const NB = 2048; // a power of two
@@ -59,6 +60,47 @@ function baseCost() {
   fixed = Int32Array.from(new Set(l));
   return first;
 }
+/**
+ * The old buildings, worked out once for every camp: their storeys are the first of the raised
+ * cells. bars: what cannot be crossed; gates: the same for shutters, by number; gaps: doorways,
+ * which have to be walked through in the middle; safe: doors only the living can open.
+ */
+let ruins = null;
+const C0 = NO / NS, kind = (L, i, j) => (L - 1) * N0 + j * NG + i;
+function oldWays() {
+  if (ruins) return ruins;
+  const at = new Map(), hi = [], hj = [], hl = [], bars = [], links = [], gates = new Map(), gaps = new Map(), sharp = [];
+  for (const s of SITES) for (const q of s.lv) if (q.L > 0) for (const [x, z] of q.floor) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+    const i = C0 + (s.x + x) * 2 + a, j = C0 + (s.z + z) * 2 + b;
+    at.set(kind(q.L, i, j), N0 + hi.length);
+    hi.push(i); hj.push(j); hl.push(q.L);
+  }
+  const pass = new Uint8Array(NN); // which sides of a cell are doorways: 1 +x, 2 -x, 4 +z, 8 -z
+  const node = (L, i, j) => (L === 0 ? j * NG + i : at.get(kind(L, i, j)) ?? -1);
+  // a crossing: axis 0 toward +x, 1 toward +z, from the cell on its lower side
+  const bar = (list, axis, n, m) => { if (n >= 0) list.push([axis, n]); else if (m >= 0) void m; };
+  for (const p of OLDL.flat(2)) {
+    const i0 = C0 + p.x * 2, j0 = C0 + p.z * 2;
+    if (p.slot === 'E') {
+      for (let a = 0; a < 2; a++) {
+        const n = p.d === 0 ? node(p.L, i0 + a, j0 - 1) : node(p.L, i0 - 1, j0 + a), axis = p.d === 0 ? 1 : 0, far = node(p.L, i0 + (p.d ? 0 : a), j0 + (p.d ? a : 0));
+        if (p.as === 'D' || p.as === 'O' || p.as === 'X' || p.gate !== undefined) { if (n >= 0) { gaps.set(n * 2 + axis, p); pass[n] |= axis ? 4 : 1; } if (far >= 0) pass[far] |= axis ? 8 : 2; }
+        if (p.gate !== undefined) { if (!gates.has(p.gate)) gates.set(p.gate, []); bar(gates.get(p.gate), axis, n); } else if (p.as !== 'D' && p.as !== 'O' && p.as !== 'X') bar(bars, axis, n);
+      }
+    } else if (p.t === 'stairs') {
+      const [ux, uz] = UP[p.r];
+      for (let a = 0; a < 2; a++) {
+        const li = ux ? (ux > 0 ? i0 : i0 + 1) : i0 + a, lj = uz ? (uz > 0 ? j0 : j0 + 1) : j0 + a, h = node(p.L, li + ux, lj + uz), top = node(p.L + 1, li + 2 * ux, lj + 2 * uz);
+        if (h >= 0 && top >= 0) links.push([h, top]);
+      }
+    } else if (p.t === 'thing') for (const o of p.boxes) for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+      const x = p.cx - 0.75 + a * 1.5 - o.x, z = p.cz - 0.75 + b * 1.5 - o.z, n = node(p.L, i0 + a, j0 + b);
+      if (n >= 0 && Math.abs(x * o.c - z * o.s) < o.hx + 0.35 && Math.abs(x * o.s + z * o.c) < o.hz + 0.35) sharp.push([n, 46]);
+    }
+  }
+  return (ruins = { at, node, pass, n: hi.length, hi, hj, hl, bars, links, gates, gaps, sharp });
+}
+
 /** Does a step from x, z by dx, dz pass through a box? */
 function cuts(o, x, z, dx, dz) {
   const ax = x - o.x, az = z - o.z, px = ax * o.c - az * o.s, pz = ax * o.s + az * o.c, vx = dx * o.c - dz * o.s, vz = dx * o.s + dz * o.c;
@@ -93,10 +135,12 @@ export class Nav {
     this.high = new Map();
     this.hi = new Int16Array(HIGH); this.hj = new Int16Array(HIGH); this.hl = new Uint8Array(HIGH);
     this.nb = new Int32Array(HIGH * 4).fill(-1);
-    this.hn = 0;
+    const O = (this.o = oldWays());
+    this.hi.set(O.hi); this.hj.set(O.hj); this.hl.set(O.hl);
+    this.hn = O.n;
     this.touched = [];
     this.busy = false;
-    this.ver = -1;
+    this.ver = this.gver = -1;
     this.sync();
     for (let n = 0; n < N0; n++) this.#edges(n);
   }
@@ -105,7 +149,12 @@ export class Nav {
   id(x, y, z) {
     const i = Math.floor((x + NO) / NS), j = Math.floor((z + NO) / NS);
     if (i < 0 || j < 0 || i >= NG || j >= NG) return -1;
-    if (this.hn) {
+    const s = siteAt(x, z);
+    if (s) { // down to the first storey with a floor here
+      for (let L = Math.min(s.top, Math.floor((y - s.y + 1.1) / STOREY)); L > 0; L--) { const n = this.o.at.get((L - 1) * N0 + j * NG + i); if (n !== undefined) return n; }
+      return j * NG + i;
+    }
+    if (this.hn > this.o.n) {
       const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
       for (let L = LEVELS - 1; L > 0; L--) {
         const f = this.b.get('F', L, cx, cz);
@@ -123,6 +172,15 @@ export class Nav {
   }
 
   level(n) { return n < N0 ? 0 : this.hl[n - N0]; }
+  /** The middle of a cell at a height. */
+  at(n, y) { this.xz(n, AT); return [AT[0], y, AT[1]]; }
+
+  /** The doorway of an old building between two neighbours, if there is one. */
+  gap(a, b) {
+    const d = b - a;
+    if (a >= N0 || b >= N0) { if (a < N0 || b < N0 || this.hl[a - N0] !== this.hl[b - N0]) return null; const x = this.hi[b - N0] - this.hi[a - N0]; return this.o.gaps.get(x ? (x > 0 ? a : b) * 2 : (this.hj[b - N0] > this.hj[a - N0] ? a : b) * 2 + 1) ?? null; }
+    return this.o.gaps.get(d === 1 ? a * 2 : d === -1 ? b * 2 : d === NG ? a * 2 + 1 : d === -NG ? b * 2 + 1 : -1) ?? null;
+  }
 
   /** A tree is gone: look at the ground round it again. */
   felled(x, z, fell) {
@@ -138,11 +196,17 @@ export class Nav {
     const { wx, wz, sharp, link } = this;
     wx.fill(0); wz.fill(0); link.fill(-1); sharp.fill(0);
     for (const k of fixed) (k & 1 ? wz : wx)[k >> 1] = BLOCK;
+    const O = this.o, moved = this.gver !== this.b.gateVer;
+    this.gver = this.b.gateVer;
+    for (const [a, n] of O.bars) (a ? wz : wx)[n] = BLOCK;
+    for (const [g, l] of O.gates) if (!this.b.open.has(g)) for (const [a, n] of l) (a ? wz : wx)[n] = BLOCK;
+    for (const [a, b] of O.links) { link[a] = b; link[b] = a; }
+    for (const [n, v] of O.sharp) sharp[n] = v;
     this.nb.fill(-1);
     this.high.clear();
-    this.hn = 0;
-    const C0 = NO / NS, key = (L, i, j) => (L - 1) * N0 + j * NG + i; // nav index of world x = 0
-    const at = (L, i, j) => (i < 0 || j < 0 || i >= NG || j >= NG ? -1 : L === 0 ? j * NG + i : this.high.get(key(L, i, j)) ?? -1);
+    this.hn = O.n;
+    const key = kind; // nav index of world x = 0 is C0
+    const at = (L, i, j) => (i < 0 || j < 0 || i >= NG || j >= NG ? -1 : L === 0 ? j * NG + i : this.high.get(key(L, i, j)) ?? O.at.get(key(L, i, j)) ?? -1);
     for (const p of this.b.all()) if (p.t === 'floor' && p.L > 0) {
       for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
         if (this.hn >= HIGH) break;
@@ -196,7 +260,8 @@ export class Nav {
       for (let j = Math.max(0, j0 - 2); j <= Math.min(NG - 1, j0 + 3); j++) for (let i = Math.max(0, i0 - 2); i <= Math.min(NG - 1, i0 + 3); i++) { const n = j * NG + i; if (seen[n] !== 2) { look(n); seen[n] = 2; now.push(n); } }
     }
     this.touched = now;
-    for (let n = N0; n < N0 + this.hn; n++) this.#edges(n);
+    if (moved) for (const l of O.gates.values()) for (const [a, n] of l) if (n < N0) for (const m of [n, n + 1, n - 1, n + NG, n - NG, n + NG + 1, n + NG - 1, n - NG + 1, n - NG - 1, n + 2 * (a ? NG : 1)]) if (m >= 0 && m < N0) this.#edges(m);
+    for (let n = N0 + (moved ? 0 : O.n); n < N0 + this.hn; n++) this.#edges(n); // the old storeys only change with their shutters
     return true;
   }
 
@@ -204,7 +269,7 @@ export class Nav {
   #edges(n) {
     const { adj } = this, o = n * 8, ground = n < N0;
     if (ground && !this.cost[n]) { adj.fill(WALL, o, o + 8); return; }
-    const free = FREE;
+    const free = FREE, P = this.o.pass;
     for (let a = 0; a < 4; a++) {
       const c = this.#axis(n, a);
       adj[o + a] = c < 0 ? WALL : Math.min(c, TOP) + (this.solid ? SOLID : 0);
@@ -213,7 +278,7 @@ export class Nav {
     for (let k = 0; k < 4; k++) {
       const [a, b, dn] = DIAG[k], t = n + dn;
       // no corner cutting through walls on the far side
-      const ok = ground && free[a] && free[b] && this.cost[t] && !this.wx[a === 0 ? t - 1 : t] && !this.wz[b === 2 ? t - NG : t];
+      const ok = ground && free[a] && free[b] && !((P[n] | P[t]) && (P[n] & ((1 << a) | (1 << b)) || P[t] & ((2 >> a) | (32 >> b)))) && this.cost[t] && !this.wx[a === 0 ? t - 1 : t] && !this.wz[b === 2 ? t - NG : t];
       adj[o + 4 + k] = ok ? Math.round((this.cost[t] + this.sharp[t]) * 1.42) : WALL;
     }
   }
@@ -270,7 +335,7 @@ export class Nav {
   /** Expand up to `budget` cells; true once the field is ready and live. */
   step(budget) {
     if (!this.busy) return false;
-    const { work, adj, head, qn, qk, qd, link, nb, sharp } = this, max = qn.length, fear = this.which === 1 ? this.fear : null, strong = this.which === 3, far = this.far;
+    const { work, adj, head, qn, qk, qd, link, nb, sharp } = this, max = qn.length, fear = this.which === 1 ? this.fear : null, strong = this.which === 3, far = this.far, pass = this.o.pass;
     let { cur, left, qc } = this;
     while (left > 0 && budget > 0) {
       const k = cur & (NB - 1), q = head[k];
@@ -286,6 +351,7 @@ export class Nav {
         let t, e;
         if (a === m) { t = link[n]; if (t < 0) break; e = d + 14; } else {
           let c = adj[o + a];
+          if (strong && pass[n] & (1 << a)) continue; // no doorway is high enough for them
           if (c >= SOLID) { if (c === WALL || !strong) continue; c -= SOLID; }
           t = ground ? n + STEP0[a] : nb[(n - N0) * 4 + a];
           e = d + c;
@@ -328,15 +394,15 @@ export class Nav {
     s[0] = s[1] = s[2] = s[3] = false;
     for (let a = 0; a < 4; a++) {
       const c = this.#axis(n, a);
-      if (c < 0 || (this.solid && which !== 3)) continue;
+      if (c < 0 || (this.solid && which !== 3) || (which === 3 && this.o.pass[n] & (1 << a))) continue;
       if (!this.w) s[a] = true;
       const v = D[this.t] + (this.w ? Math.min(c, TOP) - 10 : 0);
       if (v < best) { best = v; to = this.t; wall = this.w; }
     }
     if (n < N0) for (const [a, b, dn] of DIAG) {
       if (!s[a] || !s[b]) continue;
-      const t = n + dn;
-      if (!this.cost[t] || this.wx[a === 0 ? t - 1 : t] || this.wz[b === 2 ? t - NG : t]) continue;
+      const t = n + dn, P = this.o.pass;
+      if (!this.cost[t] || this.wx[a === 0 ? t - 1 : t] || this.wz[b === 2 ? t - NG : t] || P[n] & ((1 << a) | (1 << b)) || P[t] & ((2 >> a) | (32 >> b))) continue;
       if (D[t] < best) { best = D[t]; to = t; wall = 0; }
     }
     const l = this.link[n];
@@ -345,7 +411,7 @@ export class Nav {
     return to;
   }
 }
-const FREE = [false, false, false, false], SEEN = new Uint8Array(N0);
+const AT = [0, 0], FREE = [false, false, false, false], SEEN = new Uint8Array(N0);
 const DIAG = [[0, 2, NG + 1], [0, 3, 1 - NG], [1, 2, NG - 1], [1, 3, -NG - 1]];
 const STEP0 = [1, -1, NG, -NG, NG + 1, 1 - NG, NG - 1, -NG - 1];
 void STOREY;

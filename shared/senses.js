@@ -5,8 +5,9 @@
  * go to where you were last, and look.
  */
 import { FIRE, CAMP_Y, groundY } from './island.js';
-import { ST, wrap } from './states.js';
+import { ST, wrap, absent } from './states.js';
 import { seesFar } from './pack.js';
+import { SITES, siteAt, storeyOf, cellAt } from './ruins.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot, S = R.SENSE;
@@ -20,12 +21,23 @@ const HOUNDS = new Set(['stalker', 'runner', 'alpha', 'digger', 'mimic']);
 export function believe(sim, p, x, y, z) {
   const s = (p.spot ??= { ghost: true, id: p.id, vx: 0, vz: 0, hp: 100, state: 'alive', fl: 0, busy: null, gone: false, held: 0, yaw: 0, bag: {}, n: 0 });
   s.x = x; s.y = y; s.z = z;
+  s.tower = p.tower; s.yard = p.yard;
   p.rumT = sim.t;
   return s;
 }
 
 /** A rumour: roughly there. err: how many metres it may be wrong. */
 export function rumour(sim, p, err = S.wrong) {
+  const s = p.in && siteAt(p.x, p.z);
+  if (s) { // on that storey, but in which room?
+    const L = storeyOf(s, p.y), q = s.lv[L];
+    for (let i = 0; i < 8; i++) {
+      const c = q.walk[(sim.rnd() * q.walk.length) | 0], [x, y, z] = cellAt(s, L, c % q.w, (c / q.w) | 0);
+      if (hyp(x - p.x, z - p.z) < err * 0.7) { believe(sim, p, x, y, z).n++; return; }
+    }
+    believe(sim, p, p.x, p.y, p.z).n++;
+    return;
+  }
   for (let i = 0; i < 6; i++) {
     const a = sim.rnd() * 6.283, r = err * Math.sqrt(sim.rnd()), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r, y = groundY(x, z), n = sim.nav.id(x, y, z);
     if (y < 0.1 || n < 0 || !sim.nav.cost[n]) continue;
@@ -38,6 +50,10 @@ export function rumour(sim, p, err = S.wrong) {
 /** Is there light on somebody? */
 function lit(sim, p) {
   if (hyp(p.x - FIRE.x, p.z - FIRE.z) < 8.5 && p.y < CAMP_Y + 2.5) return true;
+  if (p.in) { // the lamps that still burn in there
+    const s = SITES[(p.in >> 4) - 1], L = p.in & 15;
+    return !(sim.den[s.id]?.dark > sim.t) && s.lv[L].lamps.some((l) => l.on >= 1 && hyp(l.x - p.x, l.z - p.z) < 4.5);
+  }
   let on = false;
   sim.build.around(p.x - 7, p.z - 7, p.x + 7, p.z + 7, (o) => { if (!on && o.t === 'lamp' && !o.off && hyp(o.cx - p.x, o.cz - p.z) < 6.5 && Math.abs(o.cy - p.y) < 3) on = true; });
   if (!on) for (const q of sim.pools) if (q.kind !== 'acid' && hyp(q.x - p.x, q.z - p.z) < 5) return true;
@@ -47,7 +63,7 @@ function lit(sim, p) {
 /** How far off this survivor can be made out. */
 function shine(sim, p) {
   const low = p.fl & R.PF.sneak ? S.low : 1;
-  if (sim.phase !== 'night') return S.day * low;
+  if (sim.phase !== 'night' && !p.in) return S.day * low; // inside it is always night
   let r = (S.dark + (hyp(p.vx, p.vz) > 4.4 ? 3 : 0)) * low;
   if (p.fl & R.PF.light) r = Math.max(r, S.torch);
   if (lit(sim, p)) r = Math.max(r, S.lamp);
@@ -63,7 +79,7 @@ export function senses(sim, dt) {
   // the last few, a red moon, or a night that has gone on too long: then there is no hiding
   sim.known = night && (sim.last || sim.omen === 'blood' || t - (sim.nightAt ?? t) > S.long);
   for (const p of sim.players.values()) {
-    if (p.gone || p.state === 'dead') continue;
+    if (absent(p)) continue;
     const v = hyp(p.vx, p.vz), down = p.state === 'down';
     p.loud = down ? 5 : v < 0.3 ? 0 : p.fl & R.PF.sneak || v < 2.1 ? S.creep : v > 4.4 ? S.run : S.walk;
     p.glow = shine(sim, p);
@@ -85,7 +101,7 @@ function notices(sim, z, p) {
   if (p.blood && far < (HOUNDS.has(z.kind) ? S.hound : S.smell)) return true;
   const to = Math.atan2(dx, dz);
   // a beam that falls on them gives you away wherever they look
-  const beam = p.fl & R.PF.light && sim.phase === 'night' && d < S.beam && Math.abs(wrap(to + Math.PI - p.yaw)) < 0.24;
+  const beam = p.fl & R.PF.light && (sim.phase === 'night' || p.in) && d < S.beam && Math.abs(wrap(to + Math.PI - p.yaw)) < 0.24;
   if (!beam && (d > (p.glow ?? S.day) || (d > 3 && Math.cos(wrap(to - z.yaw)) < 0.08))) return false;
   return seesFar(sim, z, p);
 }
@@ -93,6 +109,7 @@ function notices(sim, z, p) {
 /** Does z know where p is at this moment? It looks a few times a second and does not forget at once. */
 export function aware(sim, z, p) {
   const t = sim.t;
+  if (z.den && R.ZOMBIES[z.kind].chief) { p.eyeT = t; return true; } // nobody hides from the one who keeps the house
   if (z.sureOf !== p.id) { z.sureOf = p.id; z.sure = z.senseT = 0; }
   if (t < (z.senseT ?? 0)) return t < z.sure;
   z.senseT = t + 0.22 + sim.rnd() * 0.14;
@@ -118,7 +135,10 @@ export function noise(sim, x, y, z, r, p = null) {
     if (q.lap !== undefined) continue;
     const d = hyp(q.x - x, q.z - z);
     if (d > r) continue;
-    if (q.guard && !q.awake) { if (d < r * 0.55) sim.rouse(q, 0); continue; }
+    if (q.den) { // through walls and floors little is left of it
+      if (Math.abs(q.y - y) > 3.3) continue;
+      if (!q.awake) { if (d < r * 0.2) sim.rouse(q, 0); continue; }
+    } else if (q.guard && !q.awake) { if (d < r * 0.55) sim.rouse(q, 0); continue; }
     heard = true;
   }
   if (heard && p && !(sim.t - (p.eyeT ?? -99) < S.grip)) believe(sim, p, x, y, z).n++;

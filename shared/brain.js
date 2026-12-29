@@ -7,11 +7,13 @@
  */
 import { clamp, lerp } from './rng.js';
 import { groundY, rayStatic, coverNear } from './island.js';
-import { ST, wrap, turn } from './states.js';
+import { ST, wrap, turn, absent } from './states.js';
 import { portal } from './extras.js';
 import { seesFar, cover } from './pack.js';
 import { bagTake } from './home.js';
 import { aware, rumour } from './senses.js';
+import { SITES, siteAt } from './ruins.js';
+import { CLING, descend, lair, lightsOut } from './haunt.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot;
@@ -30,19 +32,19 @@ const bite = (z) => ((z.lost & ARMS) === ARMS ? 0.65 : z.lost & ARMS ? 0.8 : 1);
 /** Kinds with a trade of their own do not wait about with the pack. */
 const plain = (K) => !K.heavy && !K.hook && !K.magic && !K.bursts && !K.ranged && !K.leap && !K.rifle && !K.shield && !K.digs && !K.hurls && !K.steals && !K.wails && !K.still;
 /** Can it get through that? */
-export const gives = (z, o) => (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' : R.SOFT.has(o.t));
+export const gives = (z, o) => !o.old && (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' : R.SOFT.has(o.t));
 /** How likely it is to throw itself aside when somebody draws a bead. */
 export const nimble = (sim, z, K) => (z.low || z.shield > 0 || z.mask ? 0 : K.dash ?? (z.smart && z.wit < 0.4 && sim.wave >= 4 && plain(K) ? 0.4 : 0));
 
 /** Whom to hunt: near, hurt, busy or alone, and not already mobbed. */
 function prey(sim, z) {
   let p = sim.players.get(z.aim);
-  if (p && (p.gone || p.state === 'dead')) p = null;
+  if (p && (absent(p) || (z.den && p.yard !== z.den))) p = null;
   if (p && sim.t < z.aimAt) return p;
   z.aimAt = sim.t + 0.7 + sim.rnd() * 0.5;
   let best = null, bs = 1e9;
   for (const q of sim.players.values()) {
-    if (q.gone || q.state === 'dead') continue;
+    if (absent(q) || (z.den && q.yard !== z.den)) continue; // those of a tower keep to it
     const c = sim.known ? q : q.spot ?? q; // where they think you are
     let s = hyp(c.x - z.x, (c.y - z.y) * 1.3, c.z - z.z) + (q.state === 'down' ? 6 : 0) - (q.id === z.aim ? 1.5 : 0);
     if (z.smart) s += Math.min(6, (sim.hunted.get(q.id) ?? 0) * 0.35) - (q.hp < 40 ? 4 : 0) - (q.busy ? 2 : 0);
@@ -71,7 +73,7 @@ export function evade(sim, z, from) {
   const a = Math.atan2(z.x - from.x, z.z - from.z);
   for (let i = 0, s = sim.rnd() < 0.5 ? -1 : 1; i < 2; i++, s = -s) {
     const x = z.x + Math.cos(a) * s * 3, q = z.z - Math.sin(a) * s * 3, n = sim.nav.id(x, z.y, q);
-    if (groundY(x, q) < -0.5 || n < 0 || (z.y < groundY(x, q) + 1.5 && !sim.nav.cost[n]) || !sim.build.clear(z.x, z.y + 0.7, z.z, x, z.y + 0.7, q)) continue;
+    if (groundY(x, q) < -0.5 || n < 0 || Math.abs(sim.build.surface(x, q, z.y + 0.2) - z.y) > 0.9 || (z.y < groundY(x, q) + 1.5 && !sim.nav.cost[n]) || !sim.build.clear(z.x, z.y + 0.7, z.z, x, z.y + 0.7, q)) continue;
     z.dodge = s;
     z.face = a;
     z.dashAt = t + 2.6 + sim.rnd() * 1.9;
@@ -86,6 +88,8 @@ export function evade(sim, z, from) {
 // ------------------------------------------------------------ looking for you --
 /** Can it walk there in a straight line? */
 function free(sim, z, x, y) {
+  const s = siteAt(z.x, z.z);
+  if (s) return siteAt(x, y) === s && Math.abs(sim.build.surface(x, y, z.y + 0.2) - z.y) < 0.4 && sim.build.clear(z.x, z.y + 0.7, z.z, x, z.y + 0.7, y) && !sim.build.blocked(x, y, z.y);
   if (groundY(x, y) < 0.1 || !sim.build.clear(z.x, z.y + 0.7, z.z, x, Math.max(z.y, groundY(x, y)) + 0.7, y)) return false;
   for (let i = 1; i <= 5; i++) { const n = sim.nav.id(lerp(z.x, x, i / 5), -9, lerp(z.z, y, i / 5)); if (n < 0 || !sim.nav.cost[n]) return false; }
   return true;
@@ -100,7 +104,7 @@ function corner(sim, z) {
       if (free(sim, z, x, y)) return [x, y];
     }
   }
-  for (let i = 0; i < 6; i++) { const a = sim.rnd() * 6.283, r = 3 + sim.rnd() * 7, x = hx + Math.cos(a) * r, y = hz + Math.sin(a) * r; if (free(sim, z, x, y)) return [x, y]; }
+  for (let i = 0; i < 6; i++) { const a = sim.rnd() * 6.283, r = siteAt(hx, hz) ? 1.5 + sim.rnd() * 5 : 3 + sim.rnd() * 7, x = hx + Math.cos(a) * r, y = hz + Math.sin(a) * r; if (free(sim, z, x, y)) return [x, y]; }
   return null;
 }
 /** You were here a moment ago. */
@@ -198,7 +202,7 @@ export function stun(sim, z, dur, st = ST.stagger, always = false) {
 
 /** Still holding? Anything that would loosen a grip does. */
 function grip(sim, z, p) {
-  if (p && p.state === 'alive' && !p.gone && !(z.lost & HOOK_ARM) && z.gripHp - z.hp < z.max * 0.3 && (p.fight ?? 0) < 7) return true;
+  if (p && p.state === 'alive' && !p.gone && !(z.lost & HOOK_ARM) && z.gripHp - z.hp < z.max * (R.ZOMBIES[z.kind].chief ? 0.07 : 0.3) && (p.fight ?? 0) < 7) return true;
   letGo(sim, z, true);
   return false;
 }
@@ -220,15 +224,24 @@ function flyHook(sim, z, dt, K) {
       p.fight = 0;
       go(z, ST.haul, 3.4);
       sim.emit({ e: 'hook', id: z.id, k: 'hit', p: p.id }, null);
-      sim.hurt(p, K.dmg * 0.5 * R.dmgScale(sim.wave), z, 'hook');
+      sim.hurt(p, K.dmg * 0.5 * R.dmgScale(sim.tier), z, 'hook');
       return;
     }
     if (h.l > K.hook + 2.5 || y < groundY(x, q)) return back();
   }
 }
 
+/** A step behind somebody's back, if there is room. */
+function heel(sim, z, p) {
+  for (const [da, r] of [[0, 2.7], [0.5, 2.8], [-0.5, 2.8], [1, 2.8], [-1, 2.8], [0, 3.6]]) {
+    const a = p.yaw + Math.PI + da, x = p.x + Math.sin(a) * r, y = p.z + Math.cos(a) * r, g = sim.build.surface(x, y, p.y + 0.3);
+    if (Math.abs(g - p.y) < 0.5 && !sim.build.blocked(x, y, g, z.r) && sim.build.clear(p.x, p.y + 1, p.z, x, g + 1, y)) return [x, g, y];
+  }
+  return null;
+}
 /** Reappear somewhere less dangerous. */
 function blinkAway(sim, z, p) {
+  if (siteAt(z.x, z.z)) { const at = z.behind ? heel(sim, z, p) ?? lair(sim, z.y, p, 3.5, 9) : lair(sim, z.y, p, 4.5, 14); z.behind = false; if (at) [z.x, z.y, z.z] = at; z.yaw = ang(z, p); return; }
   for (let i = 0; i < 10; i++) {
     const a = Math.atan2(z.x - p.x, z.z - p.z) + (sim.rnd() - 0.5) * (1.6 + i * 0.5), r = 11 + sim.rnd() * 4, x = p.x + Math.sin(a) * r, y = p.z + Math.cos(a) * r, n = sim.nav.id(x, 0, y);
     if (n < 0 || !sim.nav.cost[n] || groundY(x, y) < 0.3) continue;
@@ -261,7 +274,7 @@ const DOING = {
     }
     if (!z.did && z.t >= z.dur * 0.47) {
       z.did = true;
-      const n = K.dmg * R.dmgScale(sim.wave) * bite(z);
+      const n = K.dmg * R.dmgScale(sim.tier) * bite(z);
       if (wall) { if (z.wall && sim.build.byId.get(z.wall.id)) sim.hitPiece(z.wall, n * (K.struct ?? 1) * (z.smart ? 1.9 : 1.5) * (R.SOFT.has(z.wall.t) ? R.BREAK.soft : R.BREAK.wall), z); } else if (K.steals && p && flat < 1.7 && snatch(sim, z, p)) { /* gone with it */ } else if (p) {
         const at = { x: z.x, y: z.y, z: z.z, low: z.low }, far = reach(z, K) + 0.5;
         sim.fair(p, () => flatD(at, p) < far && Math.abs(p.y - at.y) < 1.7 && sees(sim, at, p), () => sim.hurt(p, n, z));
@@ -284,7 +297,7 @@ const DOING = {
       const o = [z.x + Math.sin(z.yaw) * 0.4, z.y + (z.low ? 0.6 : 1.5) * z.scale, z.z + Math.cos(z.yaw) * 0.4];
       // they are not marksmen: the further away, the wider it lands
       const a = sim.rnd() * 6.283, r = Math.sqrt(sim.rnd()) * (0.35 + 0.05 * flatD(z, p)), T = clamp(flatD(z, p) / 13, 0.35, 1.2) * (z.smart ? 0.75 : 0.35);
-      sim.lob('spit', o, [p.x + p.vx * T + Math.cos(a) * r, p.y + 0.9, p.z + p.vz * T + Math.sin(a) * r], z, K.dmg * R.dmgScale(sim.wave));
+      sim.lob('spit', o, [p.x + p.vx * T + Math.cos(a) * r, p.y + 0.9, p.z + p.vz * T + Math.sin(a) * r], z, K.dmg * R.dmgScale(sim.tier));
     }
     if (z.t >= z.dur) { go(z, ST.move); z.cd = K.cd * (0.7 + sim.rnd() * 0.6); }
     sim.fall(z, dt);
@@ -311,7 +324,7 @@ const DOING = {
       const at = { x, y, z: q }, a = z.yaw;
       z.did = true;
       sim.fair(p, () => flatD(at, p) < 1.6 && Math.abs(p.y - at.y) < 1.8, () => {
-        sim.hurt(p, K.dmg * 1.6 * R.dmgScale(sim.wave), z, 'maul');
+        sim.hurt(p, K.dmg * 1.6 * R.dmgScale(sim.tier), z, 'maul');
         sim.emit({ e: 'knock', v: [Math.sin(a) * 5, 2.2, Math.cos(a) * 5] }, p.id);
       });
       break;
@@ -394,7 +407,7 @@ const DOING = {
     if (z.t >= z.dur) go(z, ST.wail, 2.3);
   },
   [ST.wail](sim, z, dt, K) {
-    if (!z.did && z.t > 0.25) { z.did = true; outcry(sim, z, K); }
+    if (!z.did && z.t > 0.25) { z.did = true; if (z.den) shout(sim, z, K); else outcry(sim, z, K); answer(sim, z); }
     rest(sim, z, dt);
   },
   [ST.unmask](sim, z, dt) { sim.fall(z, dt); if (z.t >= z.dur) { const p = prey(sim, z); z.cd = 0; if (p && flatD(z, p) > 2.4 && flatD(z, p) < 9 && sees(sim, z, p, 1.5)) go(z, ST.coil, 0.35); else go(z, ST.move); } },
@@ -456,7 +469,7 @@ const DOING = {
     sim.fall(z, dt);
     if (!grip(sim, z, p)) return;
     z.yaw = turn(z.yaw, ang(z, p), dt * 6);
-    if ((z.gnaw -= dt) <= 0) { z.gnaw = 0.85; sim.hurt(p, K.dmg * 0.55 * R.dmgScale(sim.wave), z, 'choke'); }
+    if ((z.gnaw -= dt) <= 0) { z.gnaw = 0.85; sim.hurt(p, K.dmg * 0.55 * R.dmgScale(sim.tier), z, 'choke'); }
     if (z.t >= z.dur || flatD(z, p) > 3.2) letGo(sim, z);
   },
 
@@ -466,7 +479,7 @@ const DOING = {
     if (p) z.yaw = turn(z.yaw, ang(z, p), dt * 5);
     if (!z.did && z.t >= z.dur * 0.55 && p) {
       z.did = true;
-      sim.orb('orb', [z.x + Math.sin(z.yaw) * 0.7, z.y + 1.55 * z.scale, z.z + Math.cos(z.yaw) * 0.7], p, z, K.dmg * R.dmgScale(sim.wave));
+      sim.orb('orb', [z.x + Math.sin(z.yaw) * 0.7, z.y + 1.55 * z.scale, z.z + Math.cos(z.yaw) * 0.7], p, z, K.dmg * R.dmgScale(sim.tier));
     }
     if (z.t >= z.dur) { go(z, ST.move); z.cd = K.cd * (0.8 + sim.rnd() * 0.6); }
     sim.fall(z, dt);
@@ -476,6 +489,7 @@ const DOING = {
       z.did = true;
       z.raised++;
       const p = prey(sim, z), at = [];
+      if (p?.tower) { for (let i = 0; i < (sim.wave < 11 ? 1 : 2); i++) descend(sim, p, 'walker'); return; } // no room for doors in the air
       // one door behind you, one beside the caster
       for (let i = 0; i < 14 && at.length < (sim.wave < 11 ? 1 : 2) && p; i++) {
         const back = at.length === 0, c = back ? p : z, a = back ? p.yaw + Math.PI + (sim.rnd() - 0.5) * 2 : sim.rnd() * 6.283, r = back ? 7.5 + sim.rnd() * 3 : 3 + sim.rnd() * 2, x = c.x + Math.sin(a) * r, y = c.z + Math.cos(a) * r, n = sim.nav.id(x, 0, y);
@@ -497,6 +511,47 @@ const DOING = {
     }
     rest(sim, z, dt);
   },
+  // ------------------------------------------------- where nobody looks for them
+  [ST.nest](sim, z) { z.vx = z.vz = 0; },
+  [ST.cling](sim, z) { z.vx = z.vz = 0; },
+  /** Down from the ceiling, on to whoever stands there. */
+  [ST.drop](sim, z, dt, K) {
+    const p = sim.players.get(z.aim), g = z.base ?? sim.build.surface(z.x, z.z, z.y - 1);
+    if (p && Math.abs(p.y - g) < 1.5) {
+      z.yaw = turn(z.yaw, ang(z, p), dt * 8);
+      const d = flatD(z, p), m = Math.min(3.4 * dt, Math.max(0, d - 0.35));
+      if (d < 3.2 && d > 0.35) sim.shove(z, Math.sin(ang(z, p)) * m, Math.cos(ang(z, p)) * m);
+    }
+    z.y = Math.max(g, (z.top ??= z.y) - 11 * z.t * z.t);
+    if (z.y > g + 0.01) return;
+    z.y = g;
+    const at = { x: z.x, y: g, z: z.z };
+    let hit = false;
+    for (const q of sim.living()) {
+      if (flatD(at, q) > 1.35 || Math.abs(q.y - g) > 1.2) continue;
+      hit = true;
+      sim.fair(q, () => flatD(at, q) < 1.6 && Math.abs(q.y - g) < 1.4, () => { sim.hurt(q, K.dmg * 1.3 * R.dmgScale(sim.tier), z, 'maul'); sim.emit({ e: 'knock', v: [(q.x - at.x) * 3, 1.5, (q.z - at.z) * 3] }, q.id); });
+    }
+    z.base = undefined;
+    sim.emit({ e: 'fx', k: 'thump', id: z.id, x: +z.x.toFixed(2), y: +g.toFixed(2), z: +z.z.toFixed(2) }, null);
+    if (z.hp > 0) go(z, hit ? ST.stagger : ST.getup, hit ? 0.45 : 0.75);
+  },
+  /** A hand closes round an ankle; the rest of it follows. */
+  [ST.drag](sim, z, dt, K) {
+    const p = sim.players.get(z.aim), V = z.over;
+    if (!z.did && z.t > 0.12) {
+      z.did = true;
+      const at = { x: z.x, y: z.y, z: z.z };
+      if (p && p.state === 'alive') sim.fair(p, () => flatD(at, p) < 2.3 && Math.abs(p.y - at.y) < 1.2, () => { sim.hurt(p, K.dmg * 0.8 * R.dmgScale(sim.tier), z, 'grab'); sim.emit({ e: 'trip', id: z.id, t: 1 }, p.id); });
+    }
+    const u = clamp((z.t - 0.25) / (z.dur - 0.25), 0, 1), k = u * u * (3 - 2 * u);
+    z.x = lerp(V[0], V[2], k); z.z = lerp(V[1], V[3], k);
+    if (p) z.yaw = turn(z.yaw, ang(z, p), dt * 3);
+    if (u < 1) return;
+    sim.fall(z, dt);
+    go(z, ST.getup, 0.95);
+  },
+
   [ST.gone](sim, z) {
     if (!z.did && z.t >= z.dur * 0.75) {
       z.did = true;
@@ -517,12 +572,12 @@ const DOING = {
       if (z.struck.has(p.id) || flatD(z, p) > 1.4 || Math.abs(p.y - z.y) > 1.8) continue;
       z.struck.add(p.id);
       const at = { x: z.x, z: z.z };
-      sim.area((q) => q === p && flatD(at, p) < 1.7, K.dmg * 1.1 * R.dmgScale(sim.wave), z, 10, 4, 'hit');
+      sim.area((q) => q === p && flatD(at, p) < 1.7, K.dmg * 1.1 * R.dmgScale(sim.tier), z, 10, 4, 'hit');
     }
     if (z.hp <= 0) return;
     const w = z.wall;
     z.wall = null;
-    if (w && sim.build.byId.get(w.id)) { sim.hitPiece(w, 420 * R.dmgScale(sim.wave) * R.BREAK.wall, z); sim.emit({ e: 'fx', k: 'crash', x: w.cx, y: w.cy + 1, z: w.cz, r: 1.6 }, null); go(z, ST.stagger, 0.9); } else if (hyp(z.x - ox, z.z - oz) < V * dt * 0.2) go(z, ST.stagger, 0.8);
+    if (w && sim.build.byId.get(w.id)) { sim.hitPiece(w, 420 * R.dmgScale(sim.tier) * R.BREAK.wall, z); sim.emit({ e: 'fx', k: 'crash', x: w.cx, y: w.cy + 1, z: w.cz, r: 1.6 }, null); go(z, ST.stagger, 0.9); } else if (hyp(z.x - ox, z.z - oz) < V * dt * 0.2) go(z, ST.stagger, 0.8);
     else if (z.t >= z.dur) { go(z, ST.move); z.cd = 0.8; }
   },
 
@@ -579,8 +634,9 @@ const DOING = {
     const p = prey(sim, z);
     if (!p) return surface(sim, z);
     const w = sim.known || p.loud > 3 || !p.spot ? p : p.spot; // it feels your steps. Stand still and it has to guess
-    const flat = flatD(z, w), a = ang(z, w), s = Math.min(flat, 4.3 * R.speedScale(sim.wave) * dt);
+    const flat = flatD(z, w), a = ang(z, w), s = Math.min(flat, 4.3 * R.speedScale(sim.tier) * dt);
     z.yaw = a;
+    if (siteAt(z.x + Math.sin(a) * 1.6, z.z + Math.cos(a) * 1.6)) return surface(sim, z); // stone floors
     if (flat > 1.1) { z.x += Math.sin(a) * s; z.z += Math.cos(a) * s; }
     z.y = groundY(z.x, z.z);
     if (z.y < -0.6) return surface(sim, z);
@@ -591,7 +647,7 @@ const DOING = {
     if (!z.did && z.t > 0.25) {
       z.did = true;
       const at = { x: z.x, y: z.y, z: z.z };
-      sim.area((q) => flatD(at, q) < 1.9 && Math.abs(q.y - at.y) < 1.5, K.dmg * 0.9 * R.dmgScale(sim.wave), z, 5, 3.5, 'hit');
+      sim.area((q) => flatD(at, q) < 1.9 && Math.abs(q.y - at.y) < 1.5, K.dmg * 0.9 * R.dmgScale(sim.tier), z, 5, 3.5, 'hit');
     }
     if (z.t >= z.dur) { go(z, ST.move); z.digAt = sim.t + 14 + sim.rnd() * 8; }
   },
@@ -604,7 +660,7 @@ const DOING = {
     if (!z.did && z.t >= z.dur * 0.5 && m) {
       z.did = true;
       const r = 0.3 + 0.04 * hyp(m[0] - z.x, m[2] - z.z), a = sim.rnd() * 6.283;
-      sim.lob('bottle', [z.x + Math.sin(z.yaw) * 0.4, z.y + 1.7 * z.scale, z.z + Math.cos(z.yaw) * 0.4], [m[0] + Math.cos(a) * r, m[1], m[2] + Math.sin(a) * r], z, K.dmg * R.dmgScale(sim.wave));
+      sim.lob('bottle', [z.x + Math.sin(z.yaw) * 0.4, z.y + 1.7 * z.scale, z.z + Math.cos(z.yaw) * 0.4], [m[0] + Math.cos(a) * r, m[1], m[2] + Math.sin(a) * r], z, K.dmg * R.dmgScale(sim.tier));
     }
     if (z.t >= z.dur) { go(z, ST.move); z.cd = K.cd * (0.7 + sim.rnd() * 0.6); }
   },
@@ -632,7 +688,7 @@ const DOING = {
   [ST.order](sim, z, dt, K) {
     const p = prey(sim, z);
     if (p) z.yaw = turn(z.yaw, ang(z, p), dt * 5);
-    if (!z.did && z.t > 0.55) { z.did = true; rally(sim, z, K.leads); sim.emit({ e: 'fx', k: 'order', id: z.id, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2), r: K.leads }, null); }
+    if (!z.did && z.t > 0.55) { z.did = true; const r = K.leads ?? 20; if (z.den) shout(sim, z, K); else rally(sim, z, r); sim.emit({ e: 'fx', k: K.leads ? 'order' : 'bell', id: z.id, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2), r }, null); answer(sim, z); }
     rest(sim, z, dt);
   },
 
@@ -673,7 +729,7 @@ function hang(sim, z, p, flat, dt, K) {
 function mark(sim, z, K) {
   if (sim.lore.tower && z.at) { const o = sim.build.byId.get(z.at); if (o && hyp(o.cx - z.x, o.cz - z.z) < K.rifle) return { x: o.cx, y: o.cy, z: o.cz, piece: o }; z.at = 0; }
   const p = prey(sim, z);
-  return p && p.state !== 'dead' ? p : null;
+  return p && !absent(p) ? p : null;
 }
 
 /** One round from a dead man's rifle. It goes where you were, not where you are. */
@@ -681,7 +737,7 @@ function bullet(sim, z, K) {
   const s = Math.sin(z.yaw), c = Math.cos(z.yaw), o = [z.x + s * 0.75, z.y + 1.38 * z.scale, z.z + c * 0.75], far = hyp(z.hx - z.x, z.hz - z.z), w = (0.16 + 0.011 * far) * (z.smart ? 0.85 : 1.3) * (z.lost & 1 ? 2.2 : 1), r = () => (sim.rnd() + sim.rnd() - 1) * w;
   const d = [z.hx + r() - o[0], z.hy + 1.05 + r() * 0.8 - o[1], z.hz + r() - o[2]], l = hyp(...d) || 1;
   d[0] /= l; d[1] /= l; d[2] /= l;
-  const T = sim.build.ray(...o, ...d, K.rifle + 8), S = rayStatic(...o, ...d, T.t), end = Math.min(T.t, S.t), f = (n) => +n.toFixed(2), n = K.dmg * R.dmgScale(sim.wave);
+  const T = sim.build.ray(...o, ...d, K.rifle + 8), S = rayStatic(...o, ...d, T.t), end = Math.min(T.t, S.t), f = (n) => +n.toFixed(2), n = K.dmg * R.dmgScale(sim.tier);
   sim.emit({ e: 'zshot', id: z.id, to: [f(o[0] + d[0] * end), f(o[1] + d[1] * end), f(o[2] + d[2] * end)], h: S.t < T.t ? S.kind : T.piece ? 5 : 0 }, null);
   if (T.piece && T.t <= S.t) sim.hitPiece(T.piece, n * (T.piece.lv ? 5 : 1.1), z);
   for (const p of sim.living()) {
@@ -695,7 +751,7 @@ function surface(sim, z, p = null) {
   const c = p ?? z;
   for (let i = 0; i < 14; i++) {
     const a = sim.rnd() * 6.283, r = i === 0 ? 0.9 : 1.2 + i * 0.35, x = c.x + Math.sin(a) * r, y = c.z + Math.cos(a) * r, f = sim.build.get('F', 0, Math.floor(x / 3), Math.floor(y / 3)), g = groundY(x, y);
-    if (g < 0.2 || (f && f.m !== 'wood') || sim.build.blocked(x, y, g)) continue;
+    if (g < 0.2 || siteAt(x, y) || (f && f.m !== 'wood') || sim.build.blocked(x, y, g)) continue;
     if (f) sim.breakPiece(f, null); // boards do not hold it
     z.x = x; z.z = y;
     break;
@@ -777,11 +833,19 @@ function outcry(sim, z, K) {
     q.wait = 0;
     if (q.st === ST.prowl || q.st === ST.sneak || q.st === ST.seek || q.st === ST.lurk) { q.perch = null; go(q, ST.move); }
   }
-  if (p && sim.phase === 'night') for (let i = Math.min(4, 1 + sim.living().length + (sim.wave > 9 ? 1 : 0), R.MAX_ALIVE - sim.zs.size); i > 0; i--) {
+  if (p && sim.phase === 'night') for (let i = Math.min(6, 1 + sim.living().length + (sim.wave > 9 ? 1 : 0), R.MAX_ALIVE - sim.zs.size); i > 0; i--) {
     const at = sim.landing(), k = sim.queue.pop() ?? (sim.total++, sim.rnd() < 0.5 ? 'runner' : 'walker'), o = sim.spawn(k, at.x, at.z, !!at.rise);
     o.rage = t + 10;
   }
   sim.emit({ e: 'fx', k: 'wail', id: z.id, x: f(z.x), y: f(z.y + 1.7), z: f(z.z), r: K.wails }, null);
+}
+
+/** The same between four walls: the storey hears it, the rest of the island does not. */
+function shout(sim, z, K) {
+  z.wailed = (z.wailed ?? 0) + 1;
+  z.wailAt = sim.t + 16 + sim.rnd() * 7;
+  for (const q of sim.zs.values()) if (q !== z && q.den === z.den && q.floor === z.floor) { if (!q.awake) sim.rouse(q); else { q.rage = q.sure = sim.t + 5; if (q.st === ST.seek || q.st === ST.lurk) { q.perch = null; go(q, ST.move); } } }
+  if (K.wails) sim.emit({ e: 'fx', k: 'wail', id: z.id, x: +z.x.toFixed(2), y: +(z.y + 1.7).toFixed(2), z: +z.z.toFixed(2), r: 24 }, null);
 }
 
 /** Is there a way in again? */
@@ -836,7 +900,51 @@ function charade(sim, z, p, dt, K) {
   sim.walk(z, z.tx, z.tz, flat > 20 ? 5.2 : flat > 9 ? 3.3 : 2.1, dt, 6);
 }
 
+/** Hurt badly enough, the keeper of a tower calls the others and puts out the lamps. */
+function summons(sim, z, K) {
+  if (!z.sum?.length || z.hp > z.max * z.sum[0]) return false;
+  z.sum.shift();
+  z.calls = true;
+  if (K.wails) go(z, ST.breathe, 1.1); else go(z, ST.order, 1.5);
+  return true;
+}
+/** What comes when it calls. */
+function answer(sim, z) {
+  if (!z.calls) return;
+  z.calls = false;
+  lightsOut(sim, z, 10);
+  const l = sim.living().filter((p) => p.tower === z.den), n = Math.min(6, 1 + Math.ceil(l.length * 0.8) + (R.ZOMBIES[z.kind].hook ? 1 : 0));
+  for (let i = 0; i < n && l.length; i++) sim.after(0.7 + i * 0.6, () => { if (z.hp <= 0) return; const o = descend(sim, l[i % l.length], i % 3 === 2 && sim.wave > 5 ? 'runner' : 'walker'); if (o) Object.assign(o, { den: z.den, floor: z.floor }); });
+}
+
 const SPECIAL = {
+  matron(sim, z, p, flat, dy, dt, K) {
+    const t = sim.t;
+    if (summons(sim, z, K)) return true;
+    if (t > z.blinkAt && flat > 4) { // gone, and behind you
+      z.blinkAt = t + (z.hp < z.max * 0.5 ? 6.5 : 9.5) + sim.rnd() * 3;
+      z.behind = true;
+      sim.emit({ e: 'fx', k: 'blink', x: z.x, y: z.y, z: z.z, r: 1.4, c: 'pale' }, null);
+      go(z, ST.gone, 0.8);
+      return true;
+    }
+    if (z.cd <= 0 && flat > 3 && flat < K.leap && Math.abs(dy) < 1.4 && sees(sim, z, p, 1.5)) { go(z, ST.coil, 0.55); return true; }
+    if (z.den && sim.den[SITES[z.den - 1].id].dark > t) z.rage = t + 0.5; // faster while it is dark
+    return false;
+  },
+  porter(sim, z, p, flat, dy, dt, K) {
+    const t = sim.t;
+    if (summons(sim, z, K)) return true;
+    if (t > z.hookAt && flat > 4 && flat < K.hook && Math.abs(dy) < 2.2 && !p.held && p.state === 'alive' && sees(sim, z, p, 1.5)) { go(z, ST.twirl, 1.1); z.yaw = ang(z, p); return true; }
+    if (t > z.rushAt && flat > 4.5 && flat < 14 && Math.abs(dy) < 1 && sees(sim, z, p, 0.9)) {
+      z.rushAt = t + 9 + sim.rnd() * 4;
+      z.yaw = ang(z, p);
+      go(z, ST.wind, 0.85);
+      sim.tele({ k: 'line', x: z.x, y: z.y, z: z.z, yaw: z.yaw, len: 11, w: 1.9, t: 0.85 });
+      return true;
+    }
+    return false;
+  },
   wailer(sim, z, p, flat, dy, dt, K) {
     const t = sim.t;
     void dy;
@@ -904,7 +1012,7 @@ const SPECIAL = {
   },
   digger(sim, z, p, flat, dy, dt, K) {
     void dy; void dt; void K;
-    if (z.low || (z.lost & ARMS) === ARMS || sim.t < z.digAt || flat < 7 || flat > 44 || z.y < 0.4 || Math.abs(z.y - groundY(z.x, z.z)) > 0.3) return false;
+    if (z.low || p.tower || siteAt(z.x, z.z) || (z.lost & ARMS) === ARMS || sim.t < z.digAt || flat < 7 || flat > 44 || z.y < 0.4 || Math.abs(z.y - groundY(z.x, z.z)) > 0.3) return false;
     go(z, ST.dig, 1.25);
     sim.emit({ e: 'fx', k: 'burrow', id: z.id, x: +z.x.toFixed(2), y: +z.y.toFixed(2), z: +z.z.toFixed(2) }, null);
     return true;
@@ -1019,7 +1127,7 @@ function decide(sim, z, p, flat, dy, K) {
   if (smart) for (const q of sim.projs) if (q.by && q.kind === 'grenade' && q.t > 0.35 && hyp(q.x - z.x, q.z - z.z) < 4.8) { z.scare = t + 1.1; z.from = [q.x, q.z]; }
   if (z.scare > t) { z.tx = z.x + (z.x - z.from[0]) * 3; z.tz = z.z + (z.z - z.from[1]) * 3; z.dirOk = false; z.wall = null; return; }
   // hurt and alone in the open: get out of sight, then come back with the others
-  const shy = smart && !sim.last && !K.heavy && !z.low && !(z.rage > t) && !K.shield && !K.steals;
+  const shy = smart && !z.den && !sim.last && !K.heavy && !z.low && !(z.rage > t) && !K.shield && !K.steals;
   if (shy && !z.shaken && z.hp < z.max * 0.55 && t - z.hurtAt < 0.7 && flat > 4.5) {
     z.shaken = true;
     z.nook = sim.rnd() < 0.75 ? cover(sim, z, p, 13, 0, Math.max(6, flat - 3), 40) : null;
@@ -1119,10 +1227,11 @@ function roam(sim, z, dt, K) {
   if (!real) { z.st = ST.idle; return; }
   if (z.mask) return charade(sim, z, real, dt, K);
   // who is not seen, heard or smelled has to be looked for where they were last
+  if (K.chief && !z.met) { z.met = true; z.sum = [0.7, 0.4, 0.15]; z.hookAt = z.blinkAt = sim.t + 4; sim.emit({ e: 'chief', id: z.id, k: z.kind, i: z.den ?? 0 }, null); }
   const hot = aware(sim, z, real), p = hot || K.steals || !real.spot ? real : real.spot;
   const flat = flatD(z, p), dy = p.y - z.y, dist = hyp(flat, dy * 1.3), R0 = reach(z, K), fled = z.flee > sim.t;
   if (p.ghost && flat < 3 && Math.abs(dy) < 2.6) return search(sim, z, p);
-  if (hot && z.cd <= 0 && !fled && flat < R0 + 0.1 && Math.abs(dy) < 1.5 && !K.bursts && sees(sim, z, p)) { sim.strike(z, 'player', ang(z, p), K.heavy ? 1.5 : K.run ? 0.72 : 0.95); return; }
+  if (hot && z.cd <= 0 && !fled && flat < R0 + 0.1 && Math.abs(dy) < 1.5 && !K.bursts && sees(sim, z, p)) { sim.strike(z, 'player', ang(z, p), K.swing ?? (K.heavy ? 1.5 : K.run ? 0.72 : 0.95)); return; }
   if (!p.ghost && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
 
   if ((z.think -= dt) <= 0) {
@@ -1171,7 +1280,7 @@ export function think(sim, z, dt) {
   z.cd -= dt;
   if (z.burn > 0) {
     z.burn -= dt;
-    sim.damage(z, 26 * dt * R.hpScale(sim.wave) ** 0.5, z.burnBy, 'fire');
+    sim.damage(z, 26 * dt * R.hpScale(sim.tier) ** 0.5, z.burnBy, 'fire');
     if (z.hp <= 0) return;
   }
   if (z.kick) { // thrown back by a blast or a heavy round
@@ -1188,7 +1297,7 @@ export function think(sim, z, dt) {
   // whoever has been going nowhere for a quarter of a minute, out of everybody's sight, tries again from elsewhere
   if ((z.still = (z.still ?? 0) + dt) > 14) {
     const p = sim.nearest(z.x, z.y, z.z);
-    if (p && hyp(z.x - (z.wx ?? 1e9), z.z - z.wz) < 3 && flatD(z, p) > 14 && !z.wall && z.st !== ST.aim && z.st !== ST.shoot && z.st !== ST.crouch && z.st !== ST.seek && z.st !== ST.lurk && !z.mask && sim.phase === 'night') {
+    if (p && !z.den && !(p.haven && siteAt(z.x, z.z)) && hyp(z.x - (z.wx ?? 1e9), z.z - z.wz) < 3 && flatD(z, p) > 14 && !z.wall && z.st !== ST.aim && z.st !== ST.shoot && z.st !== ST.crouch && z.st !== ST.seek && z.st !== ST.lurk && !z.mask && sim.phase === 'night') {
       const at = sim.landing();
       z.x = at.x; z.z = at.z; z.y = groundY(at.x, at.z);
       z.nook = z.way = z.send = null;
@@ -1202,16 +1311,65 @@ export function think(sim, z, dt) {
   else roam(sim, z, dt, K);
 }
 
+/** Under a bed they wait for an ankle, on a ceiling until you have walked past. */
+function hidden(sim, z) {
+  const up = z.st === ST.cling, y = up ? z.y - CLING : z.y;
+  z.think = 0.1;
+  for (const p of sim.living()) {
+    if (Math.abs(p.y - y) > 1.2) continue;
+    const d = flatD(z, p);
+    if (up ? !(d < 0.8 || (d < 2.7 && Math.cos(ang(p, z) - p.yaw) < -0.15)) : d > 1.85) continue;
+    if (!sim.build.clear(z.x, y + 1.3, z.z, p.x, p.y + 1.3, p.z)) continue;
+    z.aim = p.id;
+    z.aimAt = sim.t + 3;
+    z.sureOf = p.id;
+    z.sure = sim.t + 5;
+    sim.rouse(z, 6);
+    sim.emit({ e: 'spot', id: z.id, a: up ? 3 : 2 }, p.id);
+    return true;
+  }
+  return false;
+}
+/** Out from under the bed on the side somebody stands on. */
+export function crawlOut(sim, z) {
+  const p = sim.players.get(z.aim) ?? sim.nearest(z.x, z.y, z.z), a0 = p ? Math.atan2(p.x - z.x, p.z - z.z) : z.yaw;
+  let x = z.x, q = z.z;
+  for (const [da, r] of [[0, 1.15], [0.6, 1.2], [-0.6, 1.2], [1.2, 1.25], [-1.2, 1.25], [0, 1.6], [2, 1.3], [-2, 1.3]]) {
+    const a = a0 + da, X = z.x + Math.sin(a) * r, Z = z.z + Math.cos(a) * r;
+    if (Math.abs(sim.build.surface(X, Z, z.y + 0.2) - z.y) > 0.3 || sim.build.blocked(X, Z, z.y, z.r)) continue;
+    x = X; q = Z;
+    break;
+  }
+  z.over = [z.x, z.z, x, q];
+  go(z, ST.drag, 1.15);
+}
+
 /** The ones that stayed ashore by day. Returns true once it is awake and hunting. */
 function drowse(sim, z, dt) {
   if ((z.think -= dt) > 0 && !z.awake) { z.t = 0; return false; }
   if (!z.awake) {
+    if (z.st === ST.nest || z.st === ST.cling) return hidden(sim, z);
     z.think = 0.3;
     const lying = z.st === ST.feign;
+    if (z.den) { // walls and doors swallow most of what one hears
+      for (const p of sim.players.values()) {
+        if (absent(p) || (SITES[z.den - 1].kind === 'tower' ? p.tower : p.yard) !== z.den || Math.abs(p.y - z.y) > 1.8) continue;
+        const d = flatD(z, p), far = lying ? 3.4 : Math.max(3, p.loud ?? 7.5);
+        if (d < far && (d < far * 0.5 || sees(sim, z, p))) { sim.rouse(z, 9); return true; }
+      }
+      return false;
+    }
     for (const p of sim.players.values()) {
-      if (p.gone || p.state === 'dead') continue;
+      if (absent(p)) continue;
       if (flatD(z, p) < (lying ? 4.2 : Math.max(3.4, p.loud ?? 7.5)) && Math.abs(p.y - z.y) < 5) { sim.rouse(z, 9); return true; }
     }
+    return false;
+  }
+  if (z.den) {
+    if (prey(sim, z)) { z.bored = 0; return true; }
+    if ((z.bored = (z.bored ?? 0) + dt) < 7 || (z.st !== ST.move && z.st !== ST.idle)) return true;
+    z.awake = false; z.think = 1; z.bored = 0; // they have gone. It can wait
+    go(z, ST.doze, 1e9);
     return false;
   }
   if (sim.phase === 'night' || sim.phase === 'dusk') return true;
