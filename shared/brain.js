@@ -8,8 +8,9 @@
 import { clamp, lerp } from './rng.js';
 import { groundY, rayStatic, coverNear } from './island.js';
 import { ST, wrap, turn, absent } from './states.js';
-import { portal } from './extras.js';
+import { portal, called } from './extras.js';
 import { seesFar, cover } from './pack.js';
+import { drill } from './teams.js';
 import { bagTake } from './home.js';
 import { aware, rumour } from './senses.js';
 import { SITES, siteAt } from './ruins.js';
@@ -20,7 +21,7 @@ const hyp = Math.hypot;
 /** Bits of z.lost, in the order of R.LIMBS. */
 export const ARMS = 3, LEGS = 12, HOOK_ARM = 2;
 /** Share of the dead clever enough for tactics on a given night. */
-export const cunning = (w) => clamp(0.2 + (w - 1) * 0.075, 0, 0.92);
+export const cunning = (w) => clamp(0.8 + (w - 1) * 0.02, 0, 0.95);
 
 export const go = (z, st, dur = 0) => { z.st = st; z.t = 0; z.dur = dur; z.did = false; };
 const ang = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
@@ -31,10 +32,14 @@ const reach = (z, K) => (z.low && !K.crawl ? 1.35 : K.reach) * z.scale - ((z.los
 const bite = (z) => ((z.lost & ARMS) === ARMS ? 0.65 : z.lost & ARMS ? 0.8 : 1);
 /** Kinds with a trade of their own do not wait about with the pack. */
 const plain = (K) => !K.heavy && !K.hook && !K.magic && !K.bursts && !K.ranged && !K.leap && !K.rifle && !K.shield && !K.digs && !K.hurls && !K.steals && !K.wails && !K.still;
+/** Jobs that do not need to see you. */
+const OWN = new Set(['back', 'hide', 'stack']);
+/** Who has the sense to use what stands about, and to wait for the others. */
+const sly = (K) => !K.heavy && !K.shield && !K.steals && !K.still && !K.leads && !K.wails && !K.bursts;
 /** Can it get through that? */
 export const gives = (z, o) => !o.old && (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' : R.SOFT.has(o.t));
 /** How likely it is to throw itself aside when somebody draws a bead. */
-export const nimble = (sim, z, K) => (z.low || z.shield > 0 || z.mask ? 0 : K.dash ?? (z.smart && z.wit < 0.4 && sim.wave >= 4 && plain(K) ? 0.4 : 0));
+export const nimble = (sim, z, K) => (z.low || z.shield > 0 || z.mask ? 0 : K.dash ?? (z.smart && sly(K) && z.wit < (sim.wave < 4 ? 0.25 : 0.45) ? 0.4 : 0));
 
 /** Whom to hunt: near, hurt, busy or alone, and not already mobbed. */
 function prey(sim, z) {
@@ -161,6 +166,31 @@ function skirt(z, cx, cz, r) {
   const s = side > 0 ? 1 : -1;
   z.tx = cx - uz * s * r * 1.15;
   z.tz = cz + ux * s * r * 1.15;
+}
+
+/**
+ * When one of the five has found his opponent, the others give him room: they make a ring round
+ * the two of them and watch. Only now and then one of them cannot wait.
+ */
+function ringside(sim, z, p, flat, dt, K) {
+  const A = sim.ring;
+  if (!A || A.until < sim.t || A.p !== p.id || z.den || z.mask || z.low || z.dare > sim.t || K.still || K.steals || Math.abs(p.y - z.y) > 2.6) return false;
+  const dx = z.x - A.x, dz = z.z - A.z, d = hyp(dx, dz) || 1, r = 8.4 + (z.id % 6) * 0.5;
+  const far = K.rifle || K.ranged || K.magic || K.hook || K.hurls; // these would spoil it from where they are
+  if (d > r + (far ? 18 : 3)) return false; // not there yet
+  if (flat < 1.9 && z.cd <= 0) return false; // whoever walks into the ring gets bitten
+  if (sim.t > A.next && flat > 3 && !K.heavy) {
+    A.next = sim.t + (A.life ? 7 : 11) + sim.rnd() * 5;
+    z.dare = sim.t + 9;
+    z.rage = sim.t + 6;
+    sim.emit({ e: 'fx', k: 'dare', id: z.id, x: +z.x.toFixed(1), y: +z.y.toFixed(1), z: +z.z.toFixed(1) }, null);
+    return false;
+  }
+  const a = Math.atan2(dx, dz) + z.orbit * 0.22;
+  z.st = ST.move;
+  z.wall = z.way = z.nook = null;
+  strafe(sim, z, p, A.x + Math.sin(a) * r, A.z + Math.cos(a) * r, d < r - 1.6 ? 2.6 : d > r + 2 ? z.spd : Math.min(1.1, z.spd * 0.7), dt);
+  return true;
 }
 
 /** Move while keeping the eyes on somebody. */
@@ -496,7 +526,7 @@ const DOING = {
         if (n >= 0 && sim.nav.cost[n] && groundY(x, y) > 0.3 && !sim.build.blocked(x, y, groundY(x, y))) at.push([x, y]);
       }
       const l = sim.wave >= 12 ? ['runner', 'fisher', 'walker'] : ['walker', 'crawler', 'runner'];
-      for (const [x, y] of at) portal(sim, x, y, [l[(sim.rnd() * 3) | 0], 'walker'], 'crimson');
+      for (const [x, y] of at) portal(sim, x, y, called(sim, 2, () => (sim.rnd() < 0.5 ? l[(sim.rnd() * 3) | 0] : 'walker')), 'crimson');
     }
     rest(sim, z, dt);
   },
@@ -692,22 +722,23 @@ const DOING = {
     rest(sim, z, dt);
   },
 
+  /** Come on, then. Look at me. */
+  [ST.taunt](sim, z, dt) {
+    const p = prey(sim, z);
+    if (p) z.yaw = turn(z.yaw, ang(z, p), dt * 6);
+    if (p && flatD(z, p) < 4.6) return go(z, ST.move);
+    rest(sim, z, dt);
+  },
+
   // ------------------------------------------------------------ the pack waits
   [ST.prowl](sim, z, dt) {
     const p = prey(sim, z);
     if (!p) return go(z, ST.idle);
-    const bait = z.bait > sim.t, a = (bait ? p.yaw : Math.atan2(z.x - p.x, z.z - p.z)) + z.orbit * (bait ? 0.5 : 0.35), d = flatD(z, p), far = bait ? 11.5 : z.ploy > sim.t ? 9.5 : 13.5;
-    strafe(sim, z, p, p.x + Math.sin(a) * far, p.z + Math.cos(a) * far, bait ? Math.max(2.4, Math.min(4, z.spd * 1.5)) : Math.min(1.7, z.spd * 1.1), dt);
+    const a = Math.atan2(z.x - p.x, z.z - p.z) + z.orbit * 0.35, d = flatD(z, p);
+    strafe(sim, z, p, p.x + Math.sin(a) * 13.5, p.z + Math.cos(a) * 13.5, Math.min(1.7, z.spd * 1.1), dt);
     if ((z.think -= dt) > 0) return;
     z.think = 0.4;
-    if (bait) { // look at me, not behind you
-      if (sim.rnd() < 0.3) z.orbit = -z.orbit;
-      if (sighted(sim, z) && sim.rnd() < 0.6) evade(sim, z, p);
-      if (d < 6) z.bait = 0;
-      return;
-    }
-    if (z.ploy > sim.t) { if (d < 5) { z.ploy = 0; z.rage = sim.t + 4; go(z, ST.move); } return; } // not yet
-    if (!aware(sim, z, p)) return go(z, ST.move);
+    if (z.job || !aware(sim, z, p)) return go(z, ST.move);
     let n = 1;
     for (const q of sim.zs.values()) if (q !== z && q.st === ST.prowl && flatD(q, z) < 16) n++;
     if (n >= Math.min(6, 3 + Math.floor(sim.wave / 8))) go(z, ST.howl, 1.4);
@@ -833,8 +864,9 @@ function outcry(sim, z, K) {
     q.wait = 0;
     if (q.st === ST.prowl || q.st === ST.sneak || q.st === ST.seek || q.st === ST.lurk) { q.perch = null; go(q, ST.move); }
   }
-  if (p && sim.phase === 'night') for (let i = Math.min(6, 1 + sim.living().length + (sim.wave > 9 ? 1 : 0), R.MAX_ALIVE - sim.zs.size); i > 0; i--) {
-    const at = sim.landing(), k = sim.queue.pop() ?? (sim.total++, sim.rnd() < 0.5 ? 'runner' : 'walker'), o = sim.spawn(k, at.x, at.z, !!at.rise);
+  if (p && sim.phase === 'night') for (const k of called(sim, Math.min(6, 1 + sim.living().length + (sim.wave > 9 ? 1 : 0), R.MAX_ALIVE - sim.zs.size), () => (sim.rnd() < 0.5 ? 'runner' : 'walker'))) {
+    const at = sim.landing(), o = sim.spawn(k, at.x, at.z, !!at.rise);
+    sim.total++;
     o.rage = t + 10;
   }
   sim.emit({ e: 'fx', k: 'wail', id: z.id, x: f(z.x), y: f(z.y + 1.7), z: f(z.z), r: K.wails }, null);
@@ -1081,7 +1113,7 @@ const SPECIAL = {
         for (const q of sim.zs.values()) if (q !== z && q.lap === undefined && !(q.hard > t) && flatD(q, z) < 12) n++;
         if (n > 1) { z.wardAt = t + 12 + sim.rnd() * 5; go(z, ST.ward, 1.5); return true; }
       }
-      if (t > z.raiseAt && z.raised < (sim.wave < 11 ? 1 : 3) && sim.zs.size < R.MAX_ALIVE - 5) { z.raiseAt = t + 15 + sim.rnd() * 6; go(z, ST.raise, 1.9); return true; }
+      if (t > z.raiseAt && z.raised < (sim.wave < 11 ? 1 : 3) && sim.zs.size < R.MAX_ALIVE - 5 && (sim.queue.length > 1 || sim.spare > 1 || p.tower)) { z.raiseAt = t + 15 + sim.rnd() * 6; go(z, ST.raise, 1.9); return true; }
       if (flat > 3 && sees(sim, z, p, 1.6)) { go(z, ST.bolt, 1.2); z.yaw = ang(z, p); return true; }
     }
     return hang(sim, z, p, flat, dt, K);
@@ -1102,23 +1134,28 @@ const SPECIAL = {
 };
 
 // ------------------------------------------------------------------- roaming --
+/** A steady aim is an invitation to be somewhere else. */
+function wary(sim, z, K) {
+  const t = sim.t, jump = nimble(sim, z, K), step = z.low || K.still ? 0 : K.dodge ?? (z.smart && !K.heavy && !K.bursts ? (sim.wave < 4 ? 0.2 : 0.3) : 0);
+  if (!(jump || step) || t <= z.dodgeAt) return false;
+  z.eyed = sighted(sim, z) ? (z.eyed ?? 0) + 0.28 : 0;
+  if (z.eyed <= 0.5) return false;
+  z.eyed = 0;
+  z.dodgeAt = t + 1.7 + sim.rnd() * 2.6;
+  const r = sim.rnd();
+  if (r < jump && evade(sim, z, AIMER)) return true;
+  if (r >= jump + step * (1 - jump)) return false;
+  z.dodge = sim.rnd() < 0.5 ? -1 : 1;
+  go(z, ST.dodge, 0.42);
+  return true;
+}
+
 /** Every quarter second: where to, and is there something cleverer to do? */
 function decide(sim, z, p, flat, dy, K) {
   const t = sim.t, smart = z.smart;
   z.dirOk = flat < (K.fours ? 11 : 6.5) && Math.abs(dy) < 1.1 && sim.build.clear(z.x, z.y + 0.7, z.z, p.x, p.y + 0.7, p.z);
   z.off = null;
-  // a steady aim is an invitation to be somewhere else
-  const jump = nimble(sim, z, K), step = z.low || K.still ? 0 : K.dodge ?? (smart && sim.wave >= 4 && !K.heavy && !K.bursts ? 0.3 : 0);
-  if ((jump || step) && t > z.dodgeAt) {
-    z.eyed = sighted(sim, z) ? (z.eyed ?? 0) + 0.28 : 0;
-    if (z.eyed > 0.5) {
-      z.eyed = 0;
-      z.dodgeAt = t + 1.7 + sim.rnd() * 2.6;
-      const r = sim.rnd();
-      if (r < jump && evade(sim, z, AIMER)) return;
-      if (r < jump + step * (1 - jump)) { z.dodge = sim.rnd() < 0.5 ? -1 : 1; go(z, ST.dodge, 0.42); return; }
-    }
-  }
+  if (wary(sim, z, K)) return;
   if (z.errand) { // a lamp to see to
     const o = sim.build.byId.get(z.errand), d = o ? hyp(o.cx - z.x, o.cz - z.z) : 99;
     if (d > 14 || o.off || z.rage > t || flat < 5) z.errand = 0;
@@ -1133,8 +1170,10 @@ function decide(sim, z, p, flat, dy, K) {
     z.nook = sim.rnd() < 0.75 ? cover(sim, z, p, 13, 0, Math.max(6, flat - 3), 40) : null;
     z.lie = 2.2 + sim.rnd() * 1.6;
   }
+  // nobody has to walk straight into a barrel: this way, that way, and quicker
+  if (shy && sly(K) && !K.floats && flat > 5 && flat < 36 && (t - z.hurtAt < 0.8 || sighted(sim, z))) z.weave = t + 2.4;
   // from tree to tree while somebody is watching
-  if (shy && !z.nook && plain(K) && flat > 9 && flat < 38 && (z.hops ?? 0) < 5 && t > (z.hopAt ?? 0) && (t - z.hurtAt < 1.2 || sighted(sim, z))) {
+  if (shy && !z.nook && sly(K) && flat > 9 && flat < 38 && (z.hops ?? 0) < 5 && t > (z.hopAt ?? 0) && (t - z.hurtAt < 1.2 || sighted(sim, z))) {
     z.hopAt = t + 0.8;
     z.nook = cover(sim, z, p, 8.5, 2.2, 6, 34);
     if (z.nook) { z.hops = (z.hops ?? 0) + 1; z.lie = 0.6 + sim.rnd() * 1.1; }
@@ -1161,7 +1200,7 @@ function decide(sim, z, p, flat, dy, K) {
     z.tx = z.way[0]; z.tz = z.way[1]; z.wall = null;
   } else {
     z.way = null;
-    if (z.send && (z.led > t || z.ploy > t) && flat > 5) { // the leader pointed somewhere
+    if (z.send && z.led > t && flat > 5) { // the leader pointed somewhere
       const [a, r] = z.send, x = p.x + Math.sin(a) * r, y = p.z + Math.cos(a) * r;
       if (hyp(x - z.x, y - z.z) < 2.5 || groundY(x, y) < 0.2) z.send = null;
       else {
@@ -1171,11 +1210,10 @@ function decide(sim, z, p, flat, dy, K) {
         z.send = null;
       }
     }
-    if (z.ploy > t && !z.low) { z.held = z.ploy; z.think = 0.4; go(z, ST.prowl); return; } // in place, behind you
-    if (z.wait > t && !(z.rage > t) && !z.low && flat < 21 && flat > 9.5 && plain(K) && !sim.last) { z.held = z.wait; z.think = 0.4; go(z, ST.prowl); return; }
+    if (z.wait > t && !(z.rage > t) && !z.low && flat < 21 && flat > 9.5 && sly(K) && !sim.last) { z.held = z.wait; z.think = 0.4; go(z, ST.prowl); return; }
     if (smart && !K.heavy && !z.low) {
       if (!z.went && flat < 28 && flat > 14) { z.went = true; if (sim.rnd() < 0.6) longWay(sim, z, p); if (z.way) { z.tx = z.way[0]; z.tz = z.way[1]; z.wall = null; return; } }
-      if (!z.held && sim.wave >= 3 && flat < 17 && flat > 10.5 && plain(K) && !(z.rage > t) && !sim.last) { z.held = t + 3 + sim.rnd() * 2.5; z.think = 0.4; go(z, ST.prowl); return; }
+      if (!z.held && sim.wave >= 2 && flat < 17 && flat > 10.5 && plain(K) && !(z.rage > t) && !sim.last) { z.held = t + 3 + sim.rnd() * 2.5; z.think = 0.4; go(z, ST.prowl); return; }
     }
     if (!sim.steer(z)) { // no way on
       z.wall = sim.pieceNear(z, K.breaks ? 2.4 : 1.4, true);
@@ -1231,7 +1269,13 @@ function roam(sim, z, dt, K) {
   const hot = aware(sim, z, real), p = hot || K.steals || !real.spot ? real : real.spot;
   const flat = flatD(z, p), dy = p.y - z.y, dist = hyp(flat, dy * 1.3), R0 = reach(z, K), fled = z.flee > sim.t;
   if (p.ghost && flat < 3 && Math.abs(dy) < 2.6) return search(sim, z, p);
+  if (sim.ring && hot && ringside(sim, z, p, flat, dt, K)) return;
   if (hot && z.cd <= 0 && !fled && flat < R0 + 0.1 && Math.abs(dy) < 1.5 && !K.bursts && sees(sim, z, p)) { sim.strike(z, 'player', ang(z, p), K.swing ?? (K.heavy ? 1.5 : K.run ? 0.72 : 0.95)); return; }
+  if (z.job && !fled && (hot || OWN.has(z.job.k))) { // part of something: whoever walks behind steel still throws and shoots
+    const own = z.job.k === 'shelter' && !p.ghost && (z.kind === 'wailer' ? sim.t > (z.wailAt ?? 0) : z.cd <= 0);
+    if (own && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
+    if (drill(sim, z, dt, K, wary)) return;
+  }
   if (!p.ghost && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
 
   if ((z.think -= dt) <= 0) {
@@ -1256,6 +1300,15 @@ function roam(sim, z, dt, K) {
   }
 
   z.st = ST.move;
+  if (z.weave > sim.t && flat > 4 && !z.low) {
+    if (sim.t > (z.tack ?? 0)) { z.tack = sim.t + 0.55 + sim.rnd() * 0.6; z.lean = z.lean > 0 ? -1 : 1; }
+    const dx = z.tx - z.x, dz = z.tz - z.z, l = hyp(dx, dz) || 1, k = z.lean * Math.min(3.4, 1.2 + flat * 0.14);
+    if (l > 2.5 && !z.wall) { // a line that bends is hard to hit
+      const x = z.x + (dx / l) * 3 + (dz / l) * k, y = z.z + (dz / l) * 3 - (dx / l) * k, n = sim.nav.id(x, -9, y);
+      if (z.y > groundY(z.x, z.z) + 1 || (n >= 0 && sim.nav.cost[n])) return sim.walk(z, x, y, z.spd * (K.run ? 1.02 : 1.5) * (z.led > sim.t ? 1.1 : 1), dt, 7);
+      z.lean = -z.lean;
+    }
+  }
   if (z.dirOk) {
     const k = z.off ? 0 : z.smart && flat > 2.5 ? 0.35 : 0; // cut you off rather than follow
     z.tx = p.x + (z.off ? z.off[0] : p.vx * k);
@@ -1297,7 +1350,7 @@ export function think(sim, z, dt) {
   // whoever has been going nowhere for a quarter of a minute, out of everybody's sight, tries again from elsewhere
   if ((z.still = (z.still ?? 0) + dt) > 14) {
     const p = sim.nearest(z.x, z.y, z.z);
-    if (p && !z.den && !(p.haven && siteAt(z.x, z.z)) && hyp(z.x - (z.wx ?? 1e9), z.z - z.wz) < 3 && flatD(z, p) > 14 && !z.wall && z.st !== ST.aim && z.st !== ST.shoot && z.st !== ST.crouch && z.st !== ST.seek && z.st !== ST.lurk && !z.mask && sim.phase === 'night') {
+    if (p && !z.den && !(p.haven && siteAt(z.x, z.z)) && hyp(z.x - (z.wx ?? 1e9), z.z - z.wz) < 3 && flatD(z, p) > 14 && !z.wall && z.st !== ST.aim && z.st !== ST.shoot && z.st !== ST.crouch && z.st !== ST.seek && z.st !== ST.lurk && !z.mask && !z.job && sim.phase === 'night') {
       const at = sim.landing();
       z.x = at.x; z.z = at.z; z.y = groundY(at.x, at.z);
       z.nook = z.way = z.send = null;

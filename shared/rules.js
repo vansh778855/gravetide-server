@@ -205,17 +205,74 @@ export const WARD = { share: 0.55, len: 9 };
 export const KINDS = [...Object.keys(ZOMBIES), 'captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
 
 export const BOSSES = {
-  captain: { name: 'Captain Morrow', title: 'The Drowned', hp: 5200, spd: 1.75, dmg: 38, r: 0.85, h: 3.2, reach: 3.1, scale: 1.72, pay: 1200, struct: 4, abilities: ['slam', 'anchors', 'charge', 'crew'], moves: ['chop', 'backhand', 'boot', 'onetwo'], hue: 'sea', hint: 'Watch the anchor. Step sideways when he lowers his shoulder.' },
-  motherrot: { name: 'Mother Rot', title: 'The Brood Carrier', hp: 12000, spd: 1.35, dmg: 42, r: 1.0, h: 3.1, reach: 2.9, scale: 1.8, pay: 2200, struct: 4, abilities: ['bile', 'leech', 'breath', 'brood'], moves: ['sweep', 'backhand', 'flop', 'onetwo'], hue: 'acid', hint: 'Keep your distance. Break the green cord by hiding behind something.' },
-  ironjaw: { name: 'Ironjaw', title: 'The Wreck Eater', hp: 22000, spd: 1.55, dmg: 52, r: 1.05, h: 3.4, reach: 3.2, scale: 1.88, pay: 3400, struct: 6, abilities: ['hurl', 'disks', 'hide', 'quake'], moves: ['onetwo', 'headbutt', 'backhand', 'chop'], hue: 'ember', hint: 'When his plates glow, aim for the head. Jump the shockwave.' },
-  widow: { name: 'The Pale Widow', title: 'Who Waits Below', hp: 34000, spd: 3.0, dmg: 46, r: 0.7, h: 3.3, reach: 2.8, scale: 1.7, pay: 4800, struct: 3, abilities: ['storm', 'grip', 'shriek', 'blink', 'veil'], moves: ['scissor', 'whirl', 'attack'], hue: 'crimson', hint: 'Run in circles from her red stars. Leave the ring before it closes.' },
-  tideking: { name: 'The Tide King', title: 'Lord of the Drowned', hp: 60000, spd: 1.7, dmg: 64, r: 1.1, h: 3.9, reach: 3.6, scale: 2.05, pay: 9000, struct: 6, abilities: ['surge', 'rift', 'thunder', 'grasp', 'court'], moves: ['thrust', 'whirl', 'chop', 'backhand'], hue: 'gold', hint: 'Leave the marked ground at once. Fight his pull.' },
+  captain: { name: 'Captain Morrow', title: 'The Drowned', hp: 5200, spd: 1.75, dmg: 38, r: 0.85, h: 3.2, reach: 3.1, scale: 1.72, pay: 1200, struct: 4, abilities: ['slam', 'anchors', 'charge', 'crew'], hue: 'sea', hint: 'Block as the anchor falls. Step aside when it is drawn back.' },
+  motherrot: { name: 'Mother Rot', title: 'The Brood Carrier', hp: 12000, spd: 1.35, dmg: 42, r: 1.0, h: 3.1, reach: 2.9, scale: 1.8, pay: 2200, struct: 4, abilities: ['bile', 'leech', 'breath', 'brood'], hue: 'acid', hint: 'Get back when she lifts both arms. Hide to break the cord.' },
+  ironjaw: { name: 'Ironjaw', title: 'The Wreck Eater', hp: 22000, spd: 1.55, dmg: 52, r: 1.05, h: 3.4, reach: 3.2, scale: 1.88, pay: 3400, struct: 6, abilities: ['hurl', 'disks', 'hide', 'quake'], hue: 'ember', hint: 'Block left, right, then the head. Jump the shockwave.' },
+  widow: { name: 'The Pale Widow', title: 'Who Waits Below', hp: 34000, spd: 3.0, dmg: 46, r: 0.7, h: 3.3, reach: 2.8, scale: 1.7, pay: 4800, struct: 3, abilities: ['storm', 'grip', 'shriek', 'blink', 'veil'], hue: 'crimson', hint: 'She is fast: block in her beat. Run round her red stars.' },
+  tideking: { name: 'The Tide King', title: 'Lord of the Drowned', hp: 60000, spd: 1.7, dmg: 64, r: 1.1, h: 3.9, reach: 3.6, scale: 2.05, pay: 9000, struct: 6, abilities: ['surge', 'rift', 'thunder', 'grasp', 'court'], hue: 'gold', hint: 'Leave marked ground, fight his pull, jump the low swing.' },
 };
-/** Boss blows: [seconds, reach, half arc, damage, shove, contact times...] */
+/**
+ * Their blows. c: seconds of warning before it lands. reach: metres beyond their own. arc: half the
+ * angle it covers (w: half the width of a lane instead). k: share of their damage. v: how hard it throws.
+ * b: what stopping it does to their balance. red: no blade stops it, and this is how one gets out of it.
+ */
 export const MOVES = {
-  sweep: [1.3, 0.9, 1.15, 1, 6, 0.5], chop: [1.3, 1.1, 0.55, 1.3, 7, 0.5], backhand: [1.3, 1.0, 1.5, 0.9, 8, 0.52], boot: [1.3, 0.5, 0.6, 1.0, 14, 0.5],
-  onetwo: [1.9, 0.8, 0.8, 0.75, 5, 0.35, 0.7], headbutt: [1.3, 0.6, 0.6, 1.5, 11, 0.5], flop: [1.7, 1.3, 3.2, 1.2, 9, 0.57],
-  attack: [0.95, 0.7, 0.9, 0.9, 5, 0.47], scissor: [1.3, 0.8, 0.8, 1.3, 7, 0.5], whirl: [1.3, 1.0, 3.2, 1, 8, 0.5], thrust: [1.3, 2.2, 0.38, 1.25, 9, 0.5],
+  chop: { c: 0.98, reach: 1.1, arc: 0.55, k: 1.2, v: 6, b: 1.25 }, sweep: { c: 0.88, reach: 0.9, arc: 1.15, k: 1, v: 6, b: 1 },
+  backhand: { c: 0.86, reach: 1.0, arc: 1.45, k: 0.9, v: 7, b: 1 }, boot: { c: 0.8, reach: 0.5, arc: 0.6, k: 0.9, v: 12, b: 0.9 },
+  hookL: { c: 0.78, reach: 0.7, arc: 0.8, k: 0.8, v: 5, b: 0.85 }, hookR: { c: 0.78, reach: 0.7, arc: 0.8, k: 0.8, v: 5, b: 0.85 },
+  headbutt: { c: 0.95, reach: 0.6, arc: 0.6, k: 1.35, v: 11, b: 1.4 }, attack: { c: 0.68, reach: 0.7, arc: 0.9, k: 0.7, v: 4, b: 0.7 },
+  attack3: { c: 0.68, reach: 0.7, arc: 0.9, k: 0.7, v: 4, b: 0.7 }, scissor: { c: 0.86, reach: 0.8, arc: 0.8, k: 1.2, v: 7, b: 1.2 },
+  whirl: { c: 0.92, reach: 1.0, arc: 3.2, k: 1, v: 8, b: 1.1 }, thrust: { c: 0.9, reach: 2.2, arc: 0.38, k: 1.1, v: 8, b: 1.1 },
+  stab: { c: 1.12, reach: 3.3, w: 0.78, k: 1.5, v: 10, red: 'side' }, low: { c: 1.15, reach: 2.3, arc: 3.2, k: 1.25, v: 5, red: 'jump' },
+  grab: { c: 1.15, reach: 1.0, arc: 0.75, k: 1.6, v: 9, red: 'back' }, flop: { c: 1.2, reach: 1.5, arc: 3.2, k: 1.4, v: 9, red: 'back' },
+};
+/**
+ * And how they string them together. L: the life from which on they know it. w: how often. dash: metres they
+ * cover on the way in. s: the blows; after the first, the number is the seconds since the one before.
+ */
+export const STRINGS = {
+  captain: [
+    { L: 0, w: 3, s: [['chop']] }, { L: 0, w: 3, s: [['backhand'], ['chop', 0.74]] }, { L: 0, w: 2, s: [['boot'], ['backhand', 0.7]] },
+    { L: 0, w: 2.2, s: [['stab']] }, { L: 0, w: 2.4, dash: 10, s: [['chop', 1.08]] },
+    { L: 1, w: 3, s: [['backhand', 0.78], ['sweep', 0.56], ['chop', 1.02]] }, { L: 1, w: 2.6, s: [['chop', 0.9], ['low', 1.1]] },
+    { L: 1, w: 2, s: [['sweep', 0.8], ['boot', 0.6], ['stab', 1.05]] }, { L: 1, w: 1.6, s: [['grab']] }, { L: 1, w: 2.6, dash: 11, s: [['stab', 1.08]] },
+  ],
+  motherrot: [
+    { L: 0, w: 3, s: [['sweep']] }, { L: 0, w: 3, s: [['sweep', 0.92], ['backhand', 0.68]] }, { L: 0, w: 2, s: [['flop']] },
+    { L: 0, w: 2, s: [['hookL', 0.84], ['hookR', 0.58]] }, { L: 0, w: 2.2, dash: 9, s: [['sweep', 1.1]] },
+    { L: 1, w: 3, s: [['hookL', 0.76], ['hookR', 0.5], ['sweep', 0.88]] }, { L: 1, w: 2.6, s: [['backhand', 0.84], ['low', 1.12]] },
+    { L: 1, w: 2.4, s: [['sweep', 0.8], ['grab', 1.08]] }, { L: 1, w: 2.4, dash: 9, s: [['flop', 1.2]] },
+  ],
+  ironjaw: [
+    { L: 0, w: 3, s: [['hookL', 0.8], ['hookR', 0.52]] }, { L: 0, w: 2.4, s: [['headbutt']] }, { L: 0, w: 2.4, s: [['backhand'], ['chop', 0.76]] },
+    { L: 0, w: 2, s: [['stab']] }, { L: 0, w: 2.4, dash: 11, s: [['hookR', 1.0]] },
+    { L: 1, w: 3, s: [['hookL', 0.74], ['hookR', 0.46], ['hookL', 0.46], ['headbutt', 0.86]] }, { L: 1, w: 2.6, s: [['low']] },
+    { L: 1, w: 2.2, s: [['hookR', 0.74], ['grab', 1.06]] }, { L: 1, w: 2.4, dash: 12, s: [['stab', 1.05], ['backhand', 0.72]] },
+  ],
+  widow: [
+    { L: 0, w: 3, s: [['attack'], ['attack3', 0.46]] }, { L: 0, w: 2.4, s: [['scissor']] }, { L: 0, w: 2.4, s: [['whirl']] },
+    { L: 0, w: 2.2, s: [['stab', 1.06]] }, { L: 0, w: 2.6, dash: 12, s: [['scissor', 0.98]] },
+    { L: 1, w: 3, s: [['attack', 0.64], ['attack3', 0.42], ['attack', 0.42], ['whirl', 0.74]] }, { L: 1, w: 2.4, s: [['whirl', 0.84], ['low', 1.06]] },
+    { L: 1, w: 2.2, s: [['attack', 0.64], ['grab', 1.02]] }, { L: 1, w: 2.8, dash: 14, s: [['stab', 1.0], ['scissor', 0.7]] },
+  ],
+  tideking: [
+    { L: 0, w: 3, s: [['whirl'], ['chop', 0.76]] }, { L: 0, w: 2.6, s: [['backhand']] }, { L: 0, w: 2.6, s: [['thrust'], ['backhand', 0.7]] },
+    { L: 0, w: 2.2, s: [['stab']] }, { L: 0, w: 2.6, dash: 12, s: [['chop', 1.06]] },
+    { L: 1, w: 3, s: [['whirl', 0.84], ['whirl', 0.62], ['chop', 1.0]] }, { L: 1, w: 2.6, s: [['low', 1.1], ['chop', 0.78]] },
+    { L: 1, w: 2.2, s: [['thrust', 0.82], ['thrust', 0.5], ['stab', 1.0]] }, { L: 1, w: 2, s: [['backhand', 0.8], ['grab', 1.04]] }, { L: 1, w: 2.8, dash: 14, s: [['stab', 1.02]] },
+  ],
+};
+/** The duel itself, for both sides. */
+export const DUEL = {
+  lives: 2, hp: 0.5, // each life holds this share of all their health
+  near: 26, // hands ready for it from here on
+  perfect: [0.26, 0.17, 0.11, 0.08], late: 0.06, waste: 1.1, // a block counts as perfect this long before the blow; taps into the air narrow it, for so long
+  held: 0.32, arm: 0.3, mend: 0.42, broke: 1.0, // what gets past a blade that is merely held up, what that costs the arms, how fast they recover, and for how long they fail
+  safe: 0.36, roll: 0.27, far: 3.3, rest: 0.75, // a dodge: seconds out of reach, seconds on the way, metres, seconds until the next
+  tip: 0.12, last: 1.5, answer: 0.17, head: 1.5, body: 0.35, open: 1.7, blade: 0.03, // what shakes their balance
+  calm: 1.6, drain: 0.055, // and how they find it again
+  kneel: 5.5, brink: 7, spare: 0.16, reach: 3.7, stand: 0.80, finish: 2.4, stroke: 1.1, rise: 3.1, // on its knees; the last stroke; up once more
+  pause: [1.15, 0.75], quick: 0.94, // between two strings, by life; and how much faster they are in the second
 };
 export const BOSS_ORDER = ['captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
 export const ABILITY = {
@@ -229,11 +286,12 @@ export const bossFor = (w) => BOSS_ORDER[(w / 10 - 1) % BOSS_ORDER.length];
 export const bossLap = (w) => Math.floor((w / 10 - 1) / BOSS_ORDER.length);
 
 // ------------------------------------------------------------------- waves --
-export const hpScale = (w) => 1 + 0.085 * (w - 1) + (w > 20 ? 0.07 * (w - 20) : 0);
+/** They grow tougher until the twentieth night, and from then on only a little: late nights are to be dangerous, not long. */
+export const hpScale = (w) => 1 + 0.085 * (Math.min(w, 20) - 1) + 0.02 * Math.max(0, w - 20);
 export const dmgScale = (w) => 1 + 0.032 * (w - 1);
 export const payScale = (w) => 1 + 0.07 * (w - 1);
 export const speedScale = (w) => 1 + Math.min(0.32, 0.013 * (w - 1));
-export const clearBonus = (w) => 150 + 50 * w;
+export const clearBonus = (w) => 150 + 50 * w + Math.max(0, 5 - w) * 14;
 /**
  * What company costs. Every survivor beyond the first brings more of them, and they come
  * tougher, hit harder, land in more places and bring more leaders. n: survivors at nightfall.
@@ -244,10 +302,17 @@ export const toughScale = (n) => 1 + 0.04 * (n - 1);
 export const hitScale = (n) => 1 + 0.03 * (n - 1);
 export const moreLeaders = (n) => (n > 5 ? 2 : n > 2 ? 1 : 0);
 export const MAX_ALIVE = 48;
+/** Seconds after which a night has grown old, and the dead weaker by the minute. */
+export const OLD = 270;
+/** How many may come beyond a night's plan, called by those who scream and those who open doors. */
+export const spare = (plan) => Math.ceil(plan / 3);
 
-/** t: what the night is worth, where that is not its number (see the story) */
+/**
+ * How many come. The first nights bring fewer than they used to: from the very first these have
+ * their wits about them. t: what the night is worth, where that is not its number (see the story)
+ */
 export function waveCount(w, players, t = w) {
-  const n = Math.min(100, 10 + 2.9 * (t - 1)) * (isBossWave(w) ? 0.55 : 1);
+  const n = Math.min(100, 10 + 2.9 * (t - 1) - Math.max(0, 5 - t) * 0.75) * (isBossWave(w) ? 0.55 : 1);
   return Math.round(n * crowdScale(players));
 }
 export function waveMix(w) {
@@ -342,7 +407,7 @@ export const DAWN_LEN = 9;
 
 export const PLAYER = { hp: 100, r: 0.34, h: 1.8, walk: 3.6, run: 5.9, sneak: 1.85, jump: 5.4, grav: 15, bleed: 26, revive: 3, reviveHp: 45, selfHeal: 3.2, medHeal: 70, armorMax: 100, armorTake: 0.6 };
 /** Bits a client reports about its own survivor, passed on to the others. */
-export const PF = { ads: 1, sprint: 2, air: 4, ready: 8, build: 16, light: 32, sneak: 64 };
+export const PF = { ads: 1, sprint: 2, air: 4, ready: 8, build: 16, light: 32, sneak: 64, guard: 128 };
 export const START = { money: 450, wood: 50, stone: 0, metal: 0 };
 export const KIT = { medkit: 1, serum: 1, grenade: 1, molotov: 0, axe: 0, rod: 0 };
 

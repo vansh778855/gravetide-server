@@ -7,10 +7,10 @@ import { ST, FLAG, KI, STATE } from './states.js';
 import { PHASES, GUNS, KINDS, BOSSES, TICK } from './rules.js';
 
 /** Raised whenever phones and servers of different age could no longer understand each other. */
-export const NET = 6;
+export const NET = 7;
 const PST = ['alive', 'down', 'dead', 'aboard'];
 /** What a survivor's hands are at; the number is what travels. */
-export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12, mast: 13, call: 14 };
+export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12, mast: 13, call: 14, finish: 15 };
 const TAU = 6.283185307, cm = (v) => Math.max(-32767, Math.min(32767, Math.round(v * 100))) || 0;
 const ang = (a, n) => Math.round((((a / TAU) % 1) + 1) % 1 * n) % n;
 // rot in a limb as four bits: 0 none, 15 dead
@@ -18,6 +18,7 @@ const pack4 = (rot) => rot.reduce((a, v, i) => a | ((v >= 100 ? 15 : v > 0 ? 1 +
 const open4 = (n) => [0, 4, 8, 12].map((b) => { const v = (n >> b) & 15; return v === 15 ? 100 : v ? (v - 0.5) * 7.1 : 0; });
 
 // columns of a survivor and of a corpse, all whole numbers
+// hp of a boss: how far it is out of balance (its health is in ex)
 // do: state, held and what the hands are at, in one byte; age: how long ago the last step was taken, in steps of 4 ms
 const P = { id: 0, x: 1, y: 2, z: 3, yaw: 4, pitch: 5, fl: 6, gun: 7, hp: 8, armor: 9, do: 10, rev: 11, bleed: 12, rot: 13, age: 14 };
 const Z = { id: 0, x: 1, y: 2, z: 3, kind: 4, yaw: 5, st: 6, hp: 7, ex: 8 };
@@ -32,7 +33,7 @@ export function freeze(sim) {
   }
   for (const z of sim.zs.values()) {
     const share = z.hp / z.max;
-    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), z.st | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0) | (z.helm ? FLAG.helm : 0) | (z.shield > 0 ? FLAG.shield : 0) | (z.mask ? FLAG.mask : 0) | (z.sure > t || sim.known ? FLAG.sure : 0) | (z.sack ? FLAG.sack : 0) | (z.led > t ? FLAG.led : 0) | (z.guard && !z.awake ? 0 : FLAG.awake), Math.max(0, Math.min(255, Math.ceil(share * 255))),
+    zs.push([z.id, cm(z.x), cm(z.y), cm(z.z), KI[z.kind], ang(z.yaw, 256), z.st | (z.hard > t ? FLAG.hard : 0) | (z.veil > t ? FLAG.veil : 0) | (z.burn > 0 ? FLAG.burn : 0) | (z.helm ? FLAG.helm : 0) | (z.shield > 0 ? FLAG.shield : 0) | (z.mask ? FLAG.mask : 0) | (z.sure > t || sim.known ? FLAG.sure : 0) | (z.sack ? FLAG.sack : 0) | (z.led > t ? FLAG.led : 0) | (z.guard && !z.awake ? 0 : FLAG.awake), Math.max(0, Math.min(255, z.lap !== undefined ? Math.round((z.bal ?? 0) * 255) : Math.ceil(share * 255))),
       z.lap !== undefined ? Math.max(0, Math.round(share * 65535)) : Math.min(4095, Math.round(z.scale * 1000)) | (z.lost << 12)]);
   }
   return { n: Math.round(t * TICK), h: [Math.max(0, PHASES.indexOf(sim.phase)), sim.wave, Math.min(65535, Math.max(0, Math.round(sim.left * 10))), Math.round((sim.hour % 48) * 100), sim.queue.length + sim.abroad], ps, zs, ts: sim.tshots.flat() };
@@ -44,7 +45,7 @@ export function view(f) {
   for (const p of f.ps) s.players.push({ id: p[P.id], x: p[P.x] / 100, y: p[P.y] / 100, z: p[P.z] / 100, yaw: (p[P.yaw] / 65536) * TAU, pitch: p[P.pitch] / 80, fl: p[P.fl], gun: GUNS[p[P.gun]], hp: p[P.hp], armor: p[P.armor], state: PST[p[P.do] & 3], rev: p[P.rev] / 100, bleed: p[P.bleed] / 5, busy: p[P.do] >> 3, held: (p[P.do] >> 2) & 1, rot: open4(p[P.rot]), age: p[P.age] / 250 });
   for (const z of f.zs) {
     const kind = KINDS[z[Z.kind]], boss = BOSSES[kind], ex = z[Z.ex];
-    s.zs.push({ id: z[Z.id], x: z[Z.x] / 100, y: z[Z.y] / 100, z: z[Z.z] / 100, kind, yaw: (z[Z.yaw] / 256) * TAU, st: z[Z.st] & STATE, fl: z[Z.st] & ~STATE, hp: z[Z.hp] / 255, ex: boss ? ex : ex & 4095, lost: boss ? 0 : ex >> 12 });
+    s.zs.push({ id: z[Z.id], x: z[Z.x] / 100, y: z[Z.y] / 100, z: z[Z.z] / 100, kind, yaw: (z[Z.yaw] / 256) * TAU, st: z[Z.st] & STATE, fl: z[Z.st] & ~STATE, hp: boss ? ex / 65535 : z[Z.hp] / 255, bal: boss ? z[Z.hp] / 255 : 0, ex: boss ? ex : ex & 4095, lost: boss ? 0 : ex >> 12 });
   }
   for (let i = 0; i < f.ts.length; i += 2) s.turrets.push([f.ts[i], f.ts[i + 1]]);
   return s;

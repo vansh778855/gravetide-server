@@ -6,6 +6,7 @@
 import { groundY, coverNear, rayStatic } from './island.js';
 import { ST } from './states.js';
 import { NG, NS, NO, FEAR } from './nav.js';
+import { teams, HANDS } from './teams.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot, N0 = NG * NG;
@@ -72,7 +73,11 @@ export function afraid(sim, keep = 1) {
 // ------------------------------------------------------------------ orders --
 /** Twice a second, while it is dark: leaders look at the ground and send their dead. */
 export function orders(sim) {
-  const t = sim.t, press = (sim.press ??= new Map());
+  const t = sim.t, press = (sim.press ??= new Map()), old = sim.flight ? 0 : t - sim.nightAt - R.OLD;
+  if (old > 0) { // no night goes on for ever: towards morning they rot where they stand
+    if (!sim.weak) sim.emit({ e: 'pale' }, null);
+    sim.weak = Math.min(2, 0.05 + old / 110);
+  }
   press.clear();
   let thief = false, smart = false, big = false, shut = 0, all = 0;
   for (const z of sim.zs.values()) {
@@ -88,7 +93,7 @@ export function orders(sim) {
   siege(sim, shut, all);
   knock(sim);
   moments(sim);
-  for (const p of sim.living()) ploy(sim, p);
+  teams(sim);
   snuff(sim);
   if ((sim.dreadN = (sim.dreadN ?? 0) + 1) % 5 === 0) afraid(sim, sim.dreadN % 40 === 0 ? 0.85 : 1);
   for (const a of sim.zs.values()) {
@@ -118,14 +123,16 @@ export function leaderless(sim, a, stun) {
     q.led = 0;
     q.smart = false;
     q.send = q.way = q.nook = null;
-    q.rage = q.wait = q.ploy = q.bait = 0;
+    q.rage = q.wait = 0;
+    q.job = null;
     stun(sim, q, 1 + sim.rnd() * 1.2);
   }
   sim.emit({ e: 'fx', k: 'lost', x: +a.x.toFixed(2), y: +a.y.toFixed(2), z: +a.z.toFixed(2), r: 18 }, null);
 }
 
 // ------------------------------------------------------- tricks for two or more --
-const HANDS = new Set(['reload', 'heal', 'cure', 'open', 'revive', 'sleep', 'work', 'cook']);
+/** Whoever walks behind steel, or is falling back, keeps to that. */
+const STAYS = new Set(['shelter', 'screen', 'back']);
 /** Your hands are full. They have been waiting for that. */
 function moments(sim) {
   for (const p of sim.living()) {
@@ -135,7 +142,7 @@ function moments(sim) {
     if (!b) continue;
     let n = 0;
     for (const z of sim.zs.values()) {
-      if (!z.smart || !(z.sure > sim.t) || z.sureOf !== p.id || z.low || flatD(z, p) > 16) continue;
+      if (!z.smart || !(z.sure > sim.t) || z.sureOf !== p.id || z.low || flatD(z, p) > 16 || STAYS.has(z.job?.k)) continue;
       z.rage = sim.t + 2.5;
       z.held = -1;
       z.wait = 0;
@@ -146,40 +153,6 @@ function moments(sim) {
   }
 }
 
-/** One of them shows itself and takes your bullets while the others walk round behind you. */
-function ploy(sim, p) {
-  const t = sim.t, P = p.ploy;
-  if (P) {
-    const l = P.ids.map((id) => sim.zs.get(id)).filter((z) => z && z.hp > 0), b = sim.zs.get(P.bait);
-    const back = l.filter((z) => flatD(z, p) < 12.5 && Math.cos(Math.atan2(z.x - p.x, z.z - p.z) - p.yaw) < -0.25).length;
-    if (t < P.until && b && l.length && back < Math.min(2, l.length)) return;
-    p.ploy = null;
-    for (const z of [...l, b]) if (z) { z.rage = t + 4; z.bait = z.ploy = 0; z.held = -1; if (z.st === ST.prowl) { z.st = ST.move; z.t = 0; } }
-    if (back) sim.emit({ e: 'rushed', n: l.length, back: 1 }, p.id);
-    return;
-  }
-  if (sim.wave < 4 || t < (p.ployAt ??= t + 8) || sim.last) return;
-  const l = [];
-  for (const z of sim.zs.values()) {
-    const K = R.ZOMBIES[z.kind], d = flatD(z, p);
-    if (z.smart && !z.low && z.lap === undefined && z.sure > t && z.sureOf === p.id && d > 8 && d < 26 && z.st === ST.move && !K.heavy && !K.leads && !K.rifle && !K.magic && !K.wails && !K.masks && !K.still && !K.steals && !K.digs && !K.bursts && !K.shield) l.push(z);
-  }
-  if (l.length < 4) { p.ployAt = t + 2; return; }
-  const face = (z) => Math.cos(Math.atan2(z.x - p.x, z.z - p.z) - p.yaw);
-  l.sort((a, b) => face(b) - face(a));
-  const bait = l.shift(), team = l.slice(-4);
-  p.ployAt = t + 22 + sim.rnd() * 12;
-  p.ploy = { bait: bait.id, ids: team.map((z) => z.id), until: t + 8.5 };
-  bait.bait = bait.held = t + 9;
-  bait.st = ST.prowl; bait.t = 0; bait.think = 0.4;
-  for (const z of team) {
-    z.ploy = t + 8.5;
-    z.way = z.nook = null;
-    z.send = [p.yaw + Math.PI + (sim.rnd() - 0.5) * 1.3, 8 + sim.rnd() * 2.5];
-  }
-  sim.emit({ e: 'hush', t: 3.5 }, p.id);
-}
-
 /** Lamps are in their way. One of the clever ones sees to that. */
 function snuff(sim) {
   if (sim.wave < 2 || sim.t < (sim.snuffAt ??= sim.t + 14)) return;
@@ -188,7 +161,7 @@ function snuff(sim) {
   for (const o of sim.build.all()) if (o.t === 'lamp' && !o.off && !sim.living().some((p) => hyp(p.x - o.cx, p.z - o.cz) < 5)) l.push(o);
   if (!l.length) return;
   for (const z of sim.zs.values()) {
-    if (!z.smart || z.wit > 0.6 || z.low || z.lap !== undefined || z.st !== ST.move || z.errand || z.mask || (z.lost & 3) === 3) continue;
+    if (!z.smart || z.wit > 0.6 || (z.job && z.job.k !== 'side') || z.low || z.lap !== undefined || z.st !== ST.move || z.errand || z.mask || (z.lost & 3) === 3) continue;
     const o = l.find((q) => hyp(q.cx - z.x, q.cz - z.z) < 11 && Math.abs(q.cy - z.y) < 1.5);
     if (!o) continue;
     z.errand = o.id;
@@ -224,12 +197,13 @@ function knock(sim) {
 
 /** Five against one wall, and the sixth goes over their backs: over the wall, or up to whoever stands on the roof. */
 function ladder(sim, press) {
-  if (sim.wave < 3 || sim.t < (sim.ladderAt ?? 0)) return;
+  const sat = sim.living().some((p) => p.camp === 2) ? 1 : 0; // somebody has made a habit of that roof
+  if (sim.wave < 3 - sat || sim.t < (sim.ladderAt ?? 0)) return;
   for (const [id, n] of press) {
-    const w = n >= (sim.wave < 8 ? 5 : 4) && sim.build.byId.get(id);
+    const w = n >= (sim.wave < 8 ? 5 : 4) - sat && sim.build.byId.get(id);
     if (!w || R.PIECES[w.t].slot !== 'E' || w.t === 'barricade') continue;
     const l = [...sim.zs.values()].filter((z) => z.wall === w && !z.low && !R.ZOMBIES[z.kind].heavy && !z.shield && (z.st === ST.attack || z.st === ST.idle || z.st === ST.lurk) && Math.abs(z.y - w.cy) < 0.8);
-    if (l.length < 4) continue;
+    if (l.length < 4 - sat) continue;
     const z = l[(sim.rnd() * l.length) | 0], o = z.r + 0.75, x = w.d === 1 ? w.cx + (z.x < w.cx ? o : -o) : Math.max(w.cx - 0.9, Math.min(w.cx + 0.9, z.x)), y = w.d === 0 ? w.cz + (z.z < w.cz ? o : -o) : Math.max(w.cz - 0.9, Math.min(w.cz + 0.9, z.z));
     const roof = sim.build.get('F', w.L + 1, Math.floor(x / 3), Math.floor(y / 3));
     const up = roof && sim.living().some((p) => Math.abs(p.y - roof.cy) < 1.3 && hyp(p.x - w.cx, p.z - w.cz) < 14);

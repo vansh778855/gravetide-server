@@ -9,6 +9,8 @@ export const ST = {
   aim: 31, shoot: 32, crouch: 33, bash: 34, dig: 35, under: 36, emerge: 37, hurl: 38, grab: 39, doze: 40, climb: 41, order: 42, sneak: 43,
   seek: 44, dash: 45, breathe: 46, wail: 47, lurk: 48, unmask: 49, slip: 50, frozen: 51,
   nest: 52, cling: 53, drop: 54, drag: 55, // under a bed, on the ceiling, down from there, and out from under
+  kneel: 56, recoil: 57, finish: 58, rage: 59, // a boss: out of balance, thrown back, struck down, and up once more
+  taunt: 60, // look at me, and not behind you
 };
 /** And what can be seen on it besides, in the bits above the state. */
 export const FLAG = { hard: 64, veil: 128, burn: 256, helm: 512, shield: 1024, sack: 2048, led: 4096, awake: 8192, mask: 16384, sure: 32768 };

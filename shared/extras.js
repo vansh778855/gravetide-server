@@ -67,6 +67,7 @@ export function streak(sim, p) {
 // ------------------------------------------------------------- doors, crates --
 /** Tear a door open and let them walk out of it. */
 export function portal(sim, x, z, kinds, hue = 'crimson', yaw = null) {
+  if (!kinds.length) return;
   const y = groundY(x, z), p = sim.nearest(x, y, z);
   yaw ??= p ? Math.atan2(p.x - x, p.z - z) : sim.rnd() * 6.283;
   const last = 0.9 + (kinds.length - 1) * 0.45;
@@ -79,6 +80,19 @@ export function portal(sim, x, z, kinds, hue = 'crimson', yaw = null) {
     o.rage = sim.t + 5;
     sim.total++;
   }));
+}
+
+/**
+ * Who comes when one of them calls: first those who are still on their way, and when nobody is,
+ * others, but only so many in one night. Each of them is counted as it arrives.
+ */
+export function called(sim, n, other) {
+  const l = [];
+  while (l.length < n) {
+    const k = sim.queue.pop();
+    if (k) { sim.total--; l.push(k); } else if (sim.spare > 0) { sim.spare--; l.push(other()); } else break;
+  }
+  return l;
 }
 
 /** A crate under a parachute, somewhere you would rather not walk to. */
