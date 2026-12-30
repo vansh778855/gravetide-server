@@ -266,10 +266,12 @@ export function contact(sim, z) {
   const M = R.MOVES[z.move], C = { x: z.x, y: z.y, z: z.z, yaw: z.yaw, at: z.t0 + z.hitT, life: z.life, k: z.move, last: !z.str || z.n >= z.str.s.length - 1, n: z.n, str: z.str };
   for (const p of sim.living()) {
     if (p.tower || p.safe > sim.t) continue;
-    p.due.push({ at: C.at + D.late, by: sim.t + Math.max(D.late + 0.02, Math.min(0.45, p.lag + 0.1)), test: yes, hit: () => verdict(sim, z, p, M, C) });
+    p.due.push({ at: C.at + D.late, by: sim.t + Math.max(D.late + 0.02, late(p)), test: yes, hit: () => verdict(sim, z, p, M, C) });
   }
 }
 const yes = () => true;
+/** How long to wait for their answer: a good line needs none of it, one that stutters gets the benefit of the doubt. */
+export const late = (p) => (p.lag < 0.06 ? 0 : Math.min(0.95, p.lag + 0.45));
 
 /** Does it reach them? */
 function reached(build, kind, p, M, C) {

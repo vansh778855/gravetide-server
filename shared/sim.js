@@ -12,7 +12,7 @@ import { goodLook, goodCoat, SAY } from './looks.js';
 import { work, worth } from './towers.js';
 import { ST, FLAG, KI, wrap, turn, absent } from './states.js';
 import { bossThink, bossHurt, spawnBoss } from './boss.js';
-import { ARMS, guard, dodge, finish, rested, ward, wear, brink } from './duel.js';
+import { ARMS, guard, dodge, finish, rested, ward, wear, brink, late } from './duel.js';
 import { think, stun, letGo, cunning, go, gives, evade, nimble, unmask, crawlOut } from './brain.js';
 import { flesh, soak, maim, shred, infect, fester } from './wounds.js';
 import { spot, offer, pick, hire, tally, streak, portal, crate, unpack, chain, leap } from './extras.js';
@@ -1044,7 +1044,7 @@ export class Sim {
    */
   fair(p, test, hit, soon = 0) {
     if (p.lag < 0.06) { if (test(p)) hit(p); return; }
-    p.due.push({ at: this.t - soon, by: this.t + Math.min(0.45, p.lag + 0.1), test, hit });
+    p.due.push({ at: this.t - soon, by: this.t + late(p), test, hit });
   }
 
   /** Answers that have come in, and questions nobody answered in time. */
