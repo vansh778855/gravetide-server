@@ -38,7 +38,7 @@ const OWN = new Set(['back', 'hide', 'stack']);
 /** Who has the sense to use what stands about, and to wait for the others. */
 const sly = (K) => !K.heavy && !K.shield && !K.steals && !K.still && !K.leads && !K.wails && !K.bursts && !K.own;
 /** Can it get through that? */
-export const gives = (z, o) => !o.old && (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' : R.SOFT.has(o.t));
+export const gives = (z, o) => !o.old && (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' && R.PIECES[o.t].home !== 'deco' : R.SOFT.has(o.t));
 /** How likely it is to throw itself aside when somebody draws a bead. */
 export const nimble = (sim, z, K) => (z.low || z.shield > 0 || z.mask ? 0 : K.dash ?? (z.smart && sly(K) && z.wit < (sim.wave < 4 ? 0.25 : 0.45) ? 0.4 : 0));
 
@@ -127,7 +127,7 @@ function ambush(sim, z) {
   const [hx, hz] = z.home;
   let b = null, bd = 12;
   sim.build.around(hx - 12, hz - 12, hx + 12, hz + 12, (o) => {
-    if (o.L || (o.t !== 'door' && o.t !== 'window')) return;
+    if (o.L || (o.t !== 'door' && o.t !== 'window' && o.t !== 'glass')) return;
     const d = hyp(o.cx - z.x, o.cz - z.z);
     if (d < bd && ![...sim.zs.values()].some((q) => q !== z && q.perch && hyp(q.perch[0] - o.cx, q.perch[1] - o.cz) < 1.8)) { bd = d; b = o; }
   });
@@ -1242,7 +1242,7 @@ const KEEPS = new Set(['wailer', 'spitter', 'hexer', 'firebug', 'gravecaller', '
 /** Over a barricade or through a window, if there is room on the far side. */
 const Q2 = [0, 0];
 function climb(sim, z, w, K) {
-  if (!K.vault || z.low || (z.lost & ARMS) === ARMS || (w.t !== 'window' && w.t !== 'barricade') || Math.abs(w.cy - z.y) > 0.7) return false;
+  if (!K.vault || z.low || (z.lost & ARMS) === ARMS || (w.t !== 'window' && !R.PIECES[w.t].low) || Math.abs(w.cy - z.y) > 0.7) return false;
   const o = z.r + 0.55, x = w.d === 1 ? w.cx + (z.x < w.cx ? o : -o) : clamp(z.x, w.cx - 0.7, w.cx + 0.7), q = w.d === 0 ? w.cz + (z.z < w.cz ? o : -o) : clamp(z.z, w.cz - 0.7, w.cz + 0.7);
   const y = sim.build.surface(x, q, z.y + 0.3, 0.75);
   if (Math.abs(y - z.y) > 1.2 || sim.build.blocked(x, q, y)) return false;

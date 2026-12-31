@@ -7,7 +7,7 @@ import { ST, FLAG, KI, STATE } from './states.js';
 import { PHASES, GUNS, KINDS, BOSSES, TICK } from './rules.js';
 
 /** Raised whenever phones and servers of different age could no longer understand each other. */
-export const NET = 8;
+export const NET = 9;
 const PST = ['alive', 'down', 'dead', 'aboard'];
 /** What a survivor's hands are at; the number is what travels. */
 export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12, mast: 13, call: 14, finish: 15 };

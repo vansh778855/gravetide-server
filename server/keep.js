@@ -5,11 +5,12 @@
  * nothing in them is believed before it has been checked.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { BN, Build, MOST_PIECES } from '../shared/build.js';
+import { BN, Build, MOST_PIECES, PER } from '../shared/build.js';
 import * as R from '../shared/rules.js';
 import { buildWorld } from '../shared/island.js';
 import { NOTHING } from '../shared/lore.js';
 import { STOWED } from '../shared/home.js';
+import { goodPaint, twoFaced, variants } from '../shared/decor.js';
 import { goodHaunt } from '../shared/haunt.js';
 import { goodStory } from '../shared/story.js';
 import { goodLook, goodCoat } from '../shared/looks.js';
@@ -32,8 +33,8 @@ export const cleanName = (s) => {
 };
 
 // ------------------------------------------------------------------ writing --
-const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim', 'id', 'b', 'am', 'off'], F4 = F.slice(0, 16), TORN = F.slice(0, 8);
-export const COPY = 5;
+const F = ['t', 'm', 'L', 'x', 'z', 'd', 'r', 'f', 'hp', 'max', 'by', 'lv', 'aim', 'id', 'b', 'am', 'off', 'c', 'c2', 'v', 'shut'], F5 = F.slice(0, 17), F4 = F.slice(0, 16), TORN = [...F.slice(0, 8), 'c', 'c2', 'v'];
+export const COPY = 6;
 /** What a piece holds: a farm bed its crop, a barrel its water, a cupboard its shelves. */
 const held = (p) => (p.t === 'plot' ? [p.crop ?? '', p.g ?? 0, p.wet ?? 0, p.weed ?? 0, p.wt ?? 60] : p.t === 'barrel' ? p.n ?? 0 : p.store ?? 0);
 export const flat = (p) => [...F.map((k) => p[k] ?? 0), held(p)];
@@ -91,15 +92,20 @@ export function readKeep(text, sig = '') {
   let s;
   try { s = JSON.parse(text); } catch { return null; }
   if (!s || !(s.v >= 3 && s.v <= COPY) || !Number.isFinite(s.wave) || !Array.isArray(s.pieces) || !Array.isArray(s.players) || !s.players.length) return null;
-  const fs = s.v === COPY ? F : F4, b = new Build(), timber = { wood: 0, stone: 0, metal: 0 }, left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(fs.map((k, i) => [k, a[i]])), has: a[fs.length] })), pieces = [], ids = new Set();
-  const plain = (p) => { const P = R.PIECES[p.t]; return { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -BN, BN), z: int(p.z, -BN, BN), d: p.d ? 1 : 0, r: int(p.r, 0, 3), f: p.f ? 1 : 0 }; };
+  const fs = s.v === COPY ? F : s.v === 5 ? F5 : F4, b = new Build(), timber = Object.fromEntries(R.MATS.map((k) => [k, 0])), left = s.pieces.slice(0, MOST_PIECES).filter(Array.isArray).map((a) => ({ ...Object.fromEntries(fs.map((k, i) => [k, a[i]])), has: a[fs.length] })), pieces = [], ids = new Set();
+  const plain = (p) => {
+    const P = R.PIECES[p.t], far = P.slot === 'D' ? BN * 3 * PER : BN, dye = (c) => c && goodPaint(p.t, c);
+    return { t: p.t, m: P.fixed || !own(R.MATERIALS, p.m) ? 'wood' : p.m, L: int(p.L, 0, 3), x: int(p.x, -far, far), z: int(p.z, -far, far), d: p.d ? 1 : 0, r: int(p.r, 0, P.slot === 'D' ? 7 : 3), f: p.f ? 1 : 0,
+      ...(dye(p.c) ? { c: p.c } : null), ...(twoFaced(p.t) && dye(p.c2) ? { c2: p.c2 } : null), ...(P.many && p.v ? { v: int(p.v, 0, variants(p.t) - 1) } : null), ...(p.shut && p.t === 'curtain' ? { shut: 1 } : null) };
+  };
   // storey by storey, floors before what stands on them, so that every piece finds its support
-  const order = (p) => (p.L | 0) * 3 + (R.PIECES[p.t]?.slot === 'F' ? 0 : R.PIECES[p.t]?.slot === 'E' ? 1 : 2);
-  left.filter((p) => own(R.PIECES, p.t)).sort((p, q) => order(p) - order(q)).forEach((p) => {
+  const rank = { F: 0, V: 1, E: 1, R: 2, C: 3, D: 4, H: 4 }, order = (p) => (p.L | 0) * 8 + rank[R.PIECES[p.t].slot];
+  let queue = left.filter((p) => own(R.PIECES, p.t)).sort((p, q) => order(p) - order(q)), tries = 0;
+  const put = (p) => {
     const n = { ...plain(p), by: int(p.by, 0, 9999), ...(p.off && p.t === 'lamp' ? { off: 1 } : null) };
     if (R.isTower(n.t)) { n.lv = int(p.lv, 1, R.TOWER_LEVELS); n.aim = int(p.aim, 0, R.AIMS.length - 1); n.am = int(p.am, 0, 100, 100); }
     // the island has changed since: what cannot stand there any more comes back as material
-    if (b.why(n.t, n.L, n.x, n.z, n.d)) { if (!b.get(R.PIECES[n.t].slot, n.L, n.x, n.z, n.d)) for (const [k, v] of Object.entries(R.pieceCost(n.t, n.m))) if (k in timber) timber[k] += v; return; }
+    if (b.why(n.t, n.L, n.x, n.z, n.d, n.f, n.r)) { if (tries < 3) return queue.push(p); if (!b.get(R.PIECES[n.t].slot, n.L, n.x, n.z, n.d, n.f)) for (const [k, v] of Object.entries(R.pieceCost(n.t, n.m))) if (k in timber) timber[k] += v; return; }
     n.max = int(p.max, 1, R.pieceHp(n.t, n.m, n.lv) * 2);
     n.hp = int(p.hp, 1, n.max);
     const at = b.base(n.t, n.L, n.x, n.z, n.d);
@@ -108,7 +114,9 @@ export function readKeep(text, sig = '') {
     readHeld(n, p.has);
     pieces.push(n);
     b.add({ ...n });
-  });
+  };
+  // what still lacks its support is asked again once the rest stands
+  for (; queue.length && tries < 4; tries++) { const now = queue; queue = []; now.forEach(put); }
   return {
     code: /^[A-HJ-NP-Z]{4}$/.test(s.code) ? s.code : '', open: false, mode: s.mode === 'story' ? 'story' : 'endless', story: s.mode === 'story' ? goodStory(s.story, int(s.wave, 1, 9999)) : null, clean: signed(text, sig) && s.clean !== false, crew: int(s.crew, 1, R.MAX_PLAYERS),
     wave: int(s.wave, 1, 9999), omen: own(R.OMENS, s.omen) ? s.omen : null, stock: { ...timber, ...each(R.MATERIALS, s.stock, (v, k) => int(v, 0, 1e5) + timber[k]) },

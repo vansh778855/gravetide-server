@@ -201,7 +201,7 @@ function ladder(sim, press) {
   if (sim.wave < 3 - sat || sim.t < (sim.ladderAt ?? 0)) return;
   for (const [id, n] of press) {
     const w = n >= (sim.wave < 8 ? 5 : 4) - sat && sim.build.byId.get(id);
-    if (!w || R.PIECES[w.t].slot !== 'E' || w.t === 'barricade') continue;
+    if (!w || R.PIECES[w.t].slot !== 'E' || R.PIECES[w.t].low) continue;
     const l = [...sim.zs.values()].filter((z) => z.wall === w && !z.low && !R.ZOMBIES[z.kind].heavy && !z.shield && (z.st === ST.attack || z.st === ST.idle || z.st === ST.lurk) && Math.abs(z.y - w.cy) < 0.8);
     if (l.length < 4 - sat) continue;
     const z = l[(sim.rnd() * l.length) | 0], o = z.r + 0.75, x = w.d === 1 ? w.cx + (z.x < w.cx ? o : -o) : Math.max(w.cx - 0.9, Math.min(w.cx + 0.9, z.x)), y = w.d === 0 ? w.cz + (z.z < w.cz ? o : -o) : Math.max(w.cz - 0.9, Math.min(w.cz + 0.9, z.z));

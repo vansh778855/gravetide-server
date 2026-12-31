@@ -5,6 +5,7 @@
  */
 import { BOX, boxHere, ride } from './haunt.js';
 import { FIRE, groundY, atLagoon, waterAhead, treesNear, rockAhead, buildWorld } from './island.js';
+import { comfort } from './decor.js';
 import * as R from './rules.js';
 import { board, call, mast, whole } from './story.js';
 
@@ -28,7 +29,7 @@ function close(sim, p, t, r) { for (const o of sim.build.all()) if (o.t === t &&
 // ------------------------------------------------------- hunger and thirst --
 export function needs(sim, p, dt) {
   if (sim.phase === 'lobby' || sim.phase === 'over' || (sim.hold && sim.phase === 'day')) return;
-  const N = R.NEED, run = (hyp(p.vx, p.vz) > 4.4 ? N.run : p.busy?.k === 'sleep' ? 0.4 : 1) * (sim.indoors && sim.phase === 'day' ? 0.5 : 1); // while the sun stands still, hunger nearly does
+  const N = R.NEED, run = (hyp(p.vx, p.vz) > 4.4 ? N.run : p.busy?.k === 'sleep' ? 0.4 : 1) * (sim.indoors && sim.phase === 'day' ? 0.5 : 1) * (p.boon.cosy ? 0.7 : 1); // while the sun stands still, hunger nearly does
   p.food = Math.max(0, p.food - N.food * dt * run);
   p.water = Math.max(0, p.water - N.water * dt * run);
   const empty = (p.food <= 0 ? 1 : 0) + (p.water <= 0 ? 1 : 0);
@@ -162,11 +163,12 @@ const DO = {
   cook(sim, p, m) {
     const D = own(R.DISHES, m.v) && R.DISHES[m.v], o = m.id ? sim.build.byId.get(m.id) : null;
     if (!D) return '';
-    if (o ? o.t !== 'stove' || !near(p, o, 3.4) : !byFire(p)) return 'Cook at a fire or a stove';
+    if (o ? (o.t !== 'stove' && o.t !== 'hearth') || !near(p, o, 3.4) : !byFire(p)) return 'Cook at a fire or a stove';
     for (const [k, n] of Object.entries(D.need)) if (pantry(sim, p, k) < n) return `You need ${n} ${R.itemName(k).toLowerCase()}`;
     if ((p.bag[m.v] ?? 0) >= R.BAG_MAX) return 'Your bag is full';
-    at(sim, p, 'cook', o ? R.COOK.stove : R.COOK.fire, { v: m.v, stove: !!o, from: sim.t });
-    sim.emit({ e: 'cook', id: p.id, v: m.v, t: o ? R.COOK.stove : R.COOK.fire }, null);
+    const quick = o?.t === 'stove' ? R.COOK.stove : R.COOK.fire;
+    at(sim, p, 'cook', quick, { v: m.v, stove: !!o, from: sim.t });
+    sim.emit({ e: 'cook', id: p.id, v: m.v, t: quick }, null);
   },
   /** The needle stopped in the green: the pot gives a second helping. */
   stir(sim, p) { if (p.busy?.k === 'cook' && !p.busy.stirred && sim.t - p.busy.from > 0.5) p.busy.stirred = true; },
@@ -282,8 +284,10 @@ const DONE = {
     p.slept = sim.wave;
     p.bed = b.id;
     feast(sim, p, 'rested');
+    const o = sim.build.byId.get(b.id), n = o ? comfort(sim.build, o.cx, o.cy, o.cz) : 0;
+    if (n > 1) p.boon.cosy = sim.t + R.BOONS.cosy.len * [0, 0, 0.55, 0.8, 1][n];
     p.hp = R.maxHp(p);
-    sim.emit({ e: 'slept', id: p.id }, null);
+    sim.emit({ e: 'slept', id: p.id, n }, null);
   },
   work(sim, p, b) {
     if (b.fit) {
@@ -348,6 +352,17 @@ DO.light = (sim, p, m) => {
   if (!o.off) return '';
   o.off = 0;
   sim.emit({ e: 'lamp', id: o.id, v: 1 }, null);
+  return '';
+};
+
+/** Draw the curtains, or open them. */
+DO.curtain = (sim, p, m) => {
+  const o = sim.build.byId.get(m.id);
+  if (!o || o.t !== 'curtain' || !near(p, o, 3.2)) return 'Too far away';
+  o.shut = o.shut ? 0 : 1;
+  const w = sim.build.get('E', o.L, o.x, o.z, o.d);
+  if (w) sim.build.dress(w);
+  sim.emit({ e: 'curtain', id: o.id, v: o.shut, by: p.id }, null);
   return '';
 };
 

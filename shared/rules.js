@@ -78,6 +78,7 @@ export const GOODS = {
 export const MATERIALS = {
   wood: { name: 'Timber', price: 100, n: 50, hp: 300, blurb: 'Cheap and quick. Splinters fast.' },
   stone: { name: 'Stone', price: 180, n: 50, hp: 800, blurb: 'Holds against a crowd.' },
+  brick: { name: 'Bricks', price: 240, n: 50, hp: 1250, blurb: 'Stronger than stone, and the warmest-looking house on the island.' },
   metal: { name: 'Scrap steel', price: 300, n: 50, hp: 1700, blurb: 'Even bosses need a minute.' },
 };
 export const MATS = Object.keys(MATERIALS);
@@ -87,10 +88,16 @@ export const REPAIR_ALL = { rate: 0.32 }; // dollars per missing hit point
 export const PIECES = {
   wall: { name: 'Wall', slot: 'E', cost: 10, hp: 1 },
   window: { name: 'Window', slot: 'E', cost: 10, hp: 0.85, note: 'Shoot out through the gap' },
+  glass: { name: 'Glass window', slot: 'E', cost: 12, hp: 0.5, note: 'A wide view. Glass does not hold them long' },
   door: { name: 'Door', slot: 'E', cost: 12, hp: 0.8, note: 'Opens for survivors only' },
-  barricade: { name: 'Barricade', slot: 'E', cost: 6, hp: 0.55, note: 'Waist high. Jump it' },
   floor: { name: 'Floor', slot: 'F', cost: 8, hp: 0.7 },
-  stairs: { name: 'Stairs', slot: 'C', cost: 12, hp: 0.8, turn: true },
+  roof: { name: 'Roof', slot: 'R', cost: 7, hp: 0.6, note: 'Lay it over the walls. It finds its own shape' },
+  stairs: { name: 'Stairs', slot: 'C', cost: 12, hp: 0.8, turn: true, climb: true },
+  ladder: { name: 'Loft ladder', slot: 'C', cost: 6, hp: 0.5, turn: true, climb: true, note: 'Steep, but half the room stays free' },
+  pillar: { name: 'Pillar', slot: 'V', cost: 4, hp: 0.7, note: 'Holds up a balcony or a porch without a wall' },
+  fence: { name: 'Fence', slot: 'E', cost: 5, hp: 0.4, low: true, note: 'Round a garden, or as a railing upstairs' },
+  gate: { name: 'Gate', slot: 'E', cost: 7, hp: 0.4, low: true, note: 'A piece of fence that opens for survivors' },
+  barricade: { name: 'Barricade', slot: 'E', cost: 6, hp: 0.55, low: true, note: 'Waist high. Jump it' },
   spikes: { name: 'Spike trap', slot: 'C', fixed: { wood: 16 }, hp: 260, turn: true, note: 'Slows the dead and cuts them. The clever ones learn to walk round it' },
   lamp: { name: 'Lamp post', slot: 'C', fixed: { wood: 5, metal: 2 }, hp: 160, turn: true, note: 'Lights the dark' },
   aid: { name: 'Aid station', slot: 'C', fixed: { wood: 10, stone: 10 }, cash: 300, hp: 300, turn: true, dear: 0.8, note: 'Heals survivors close by' },
@@ -111,6 +118,21 @@ export const PIECES = {
   table: { name: 'Table', slot: 'C', home: 'home', fixed: { wood: 14 }, hp: 200, turn: true, note: 'Eat here and every meal goes further' },
   bench: { name: 'Workbench', slot: 'C', home: 'home', fixed: { wood: 24, metal: 8 }, hp: 320, turn: true, note: 'Make grenades, bandages and rounds from scrap' },
   radio: { name: 'Radio', slot: 'C', home: 'home', fixed: { metal: 12, wood: 6 }, cash: 150, hp: 180, turn: true, note: 'Tells you what is coming tonight' },
+  // deco: slot D stands wherever you like, slot H hangs on one side of a wall. foot: half its width, half its depth, height
+  // on: what it hangs on; dye: cloth that takes colour; many: there is more than one of it to choose from
+  sofa: { name: 'Sofa', slot: 'D', home: 'deco', foot: [1.0, 0.44, 0.82], fixed: { wood: 14 }, cash: 160, hp: 260, turn: true, dye: true, note: 'Room for two, in any colour' },
+  armchair: { name: 'Armchair', slot: 'D', home: 'deco', foot: [0.46, 0.44, 0.95], fixed: { wood: 9 }, cash: 90, hp: 200, turn: true, dye: true, note: 'Best next to a fire' },
+  chair: { name: 'Chair', slot: 'D', home: 'deco', foot: [0.23, 0.24, 0.92], fixed: { wood: 4 }, hp: 90, turn: true, note: 'A table wants a few of these' },
+  shelf: { name: 'Bookshelf', slot: 'D', home: 'deco', foot: [0.6, 0.18, 2.0], fixed: { wood: 18 }, cash: 60, hp: 240, turn: true, note: 'Somebody saved the books' },
+  hearth: { name: 'Fireplace', slot: 'D', home: 'deco', foot: [0.85, 0.32, 2.7], fixed: { stone: 25, wood: 5 }, cash: 180, hp: 700, turn: true, note: 'Warmth, light and a place to cook' },
+  carpet: { name: 'Carpet', slot: 'D', home: 'deco', foot: [1.3, 0.9, 0.03], flat: true, fixed: { wood: 1 }, cash: 90, hp: 120, turn: true, dye: true, note: 'Goes under everything else' },
+  candles: { name: 'Candles', slot: 'D', home: 'deco', foot: [0.24, 0.24, 0.75], fixed: { wood: 3 }, cash: 25, hp: 60, turn: true, note: 'A small light keeps the fear away' },
+  plant: { name: 'Potted palm', slot: 'D', home: 'deco', foot: [0.24, 0.24, 1.5], fixed: { stone: 2 }, cash: 40, hp: 80, turn: true, note: 'Something here is alive' },
+  clock: { name: 'Tall clock', slot: 'D', home: 'deco', foot: [0.27, 0.19, 2.1], fixed: { wood: 12, metal: 2 }, cash: 220, hp: 200, turn: true, note: 'It strikes when night falls' },
+  curtain: { name: 'Curtains', slot: 'H', on: 'open', home: 'deco', fixed: { wood: 2 }, cash: 50, hp: 80, dye: true, note: 'On a window. Drawn, nothing outside sees you' },
+  sconce: { name: 'Wall candle', slot: 'H', on: 'wall', home: 'deco', fixed: { metal: 2 }, cash: 30, hp: 80, note: 'Light that needs no room' },
+  picture: { name: 'Painting', slot: 'H', on: 'wall', home: 'deco', fixed: { wood: 3 }, cash: 75, hp: 80, many: true, note: 'Turn it to choose another one' },
+  trophy: { name: 'Trophy', slot: 'H', on: 'wall', home: 'deco', fixed: { wood: 8 }, hp: 200, many: true, note: 'The head of a boss you have beaten' },
 };
 
 // ------------------------------------------------------------------ towers --
@@ -209,7 +231,7 @@ export const LOUD = { hammer: 20, chop: 22, blade: 6, boom: 62, door: 7, cry: 16
 /** What a silencer leaves of a shot. */
 export const HUSHED = 0.24;
 /** Doors, windows and barricades give way to anybody, though not quickly; walls only to the big ones. smash: blows of bosses and blasts. */
-export const SOFT = new Set(['door', 'window', 'barricade']);
+export const SOFT = new Set(['door', 'window', 'glass', 'barricade', 'fence', 'gate']);
 export const BREAK = { soft: 0.75, wall: 0.5, smash: 0.5, fire: 0.55 };
 /** Kinds that carry something in their hands. */
 export const RIFLE = { shots: 3, gap: 0.13, aim: 1.05, reload: 2.6, bursts: 3 };
@@ -452,7 +474,7 @@ export function lame(rot) {
 export const reloadTime = (w, p) => WEAPONS[w].reload * (fitted(p, w, 'mag') ? 1.12 : 1) * [1, 0.7, 0.55][rank(p, 'hands')] * lame(p.rot).reload * (p.boon?.rested ? 0.85 : 1);
 export const pace = (p) => (1 + 0.12 * rank(p, 'boots')) * lame(p.rot).speed * (p.boon?.rested ? 1.05 : 1);
 /** Health a survivor can have. */
-export const maxHp = (p) => (p?.boon?.hearty ? 125 : 100);
+export const maxHp = (p) => 100 + (p?.boon?.hearty ? 25 : 0) + (p?.boon?.cosy ? 15 : 0);
 /** Too thirsty to run? */
 export const parched = (p) => (p.water ?? 100) < 12;
 /** Nightly job for everyone: [text, how many on wave w]. */
@@ -512,6 +534,7 @@ export const BOONS = {
   warm: { name: 'Warm inside', blurb: 'Wounds close by themselves', len: 240 },
   strong: { name: 'Strong', blurb: '15 % more damage', len: 280 },
   rested: { name: 'Rested', blurb: 'Reload faster, move a little quicker', len: 260 },
+  cosy: { name: 'Cosy', blurb: '15 more health, and hunger waits', len: 420 },
 };
 /** Things that need no fire. */
 export const LARDER = {

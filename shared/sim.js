@@ -5,7 +5,8 @@
 import { mulberry, clamp, lerp } from './rng.js';
 import { CAMP_Y, CAMP_R, FIRE, MARKET, STALL_GUNS, STALL_BUILD, HALF, groundY, slopeAt, pushStatic, treesNear, buildWorld, useFelled } from './island.js';
 import { fly, home } from './ballistics.js';
-import { Build, GAP, keyOf } from './build.js';
+import { Build, GAP, keyFor, keyOf, mid } from './build.js';
+import { beaten, goodPaint, paintCost, twoFaced, variants } from './decor.js';
 import { Nav } from './nav.js';
 import * as R from './rules.js';
 import { goodLook, goodCoat, SAY } from './looks.js';
@@ -99,7 +100,7 @@ export class Sim {
     this.graves = []; // where tonight's dead lie
     this.later = [];
     this.drops = new Map();
-    this.stock = { wood: R.START.wood, stone: R.START.stone, metal: R.START.metal };
+    this.stock = Object.fromEntries(R.MATS.map((k) => [k, R.START[k] ?? 0]));
     this.dirty = new Set();
     this.dirtyT = 0;
     this.saved = null;
@@ -250,7 +251,7 @@ export class Sim {
     const back = (q) => { const c = R.pieceCost(q.t, q.m); for (const k of R.MATS) this.stock[k] += c[k] ?? 0; };
     for (const q of s.pieces) if (Object.hasOwn(R.PIECES, q.t)) { if (this.build.ruin(q)) back(q); else this.build.add({ ...q, ...(this.build.adrift(q) ? { b: this.build.base(q.t, q.L, q.x, q.z, q.d) } : null) }); }
     for (const q of this.build.fallen()) back(q);
-    for (const q of s.gone ?? []) if (Object.hasOwn(R.PIECES, q.t) && !this.build.ruin(q)) this.gone.set(keyOf(R.PIECES[q.t].slot, q.L, q.x, q.z, q.d), { ...q });
+    for (const q of s.gone ?? []) if (Object.hasOwn(R.PIECES, q.t) && !this.build.ruin(q)) this.gone.set(keyFor(q), { ...q });
   }
 
   /** A new morning: what the sea left behind, and where they will come from. */
@@ -668,12 +669,12 @@ export class Sim {
     const dx = tx - z.x, dz = tz - z.z, l = hyp(dx, dz);
     if (l > 0.05) z.yaw = turn(z.yaw, Math.atan2(dx, dz), dt * rate);
     const c = l > 0.05 ? Math.max(0.15, Math.cos(wrap(Math.atan2(dx, dz) - z.yaw))) : 0;
-    const mv = Math.min(sp * c * dt, l + 0.02);
+    const mv = Math.min(sp * c * dt * (this.build.nC && this.build.rung(z.x, z.z, z.y) ? 0.42 : 1), l + 0.02);
     const ox = z.x, oz = z.z;
     P2.x = z.x + Math.sin(z.yaw) * mv;
     P2.z = z.z + Math.cos(z.yaw) * mv;
     if (!(z.squeeze > this.t)) pushStatic(P2, z.r, z.y, z.y + 1.2);
-    const touched = this.build.push(P2, z.r, z.y + 0.1, z.y + Math.min(z.h, 1.7), true);
+    const touched = this.build.push(P2, z.r, z.y + 0.1, z.y + Math.min(z.h, 1.7), z.squeeze > this.t ? 2 : true);
     P2.x = clamp(P2.x, -HALF + 2, HALF - 2);
     P2.z = clamp(P2.z, -HALF + 2, HALF - 2);
     z.x = P2.x;
@@ -728,7 +729,7 @@ export class Sim {
   pieceNear(z, r, soft = false) {
     let b = null, bd = r;
     this.build.around(z.x - r - 2, z.z - r - 2, z.x + r + 2, z.z + r + 2, (p) => {
-      if (p.t === 'spikes' || p.t === 'plot' || (soft && !gives(z, p))) return;
+      if (p.t === 'spikes' || p.t === 'plot' || 'DHR'.includes(R.PIECES[p.t].slot) || (soft && !gives(z, p))) return;
       const d = hyp(p.cx - z.x, p.cz - z.z) + Math.abs(p.cy - z.y) * 0.8;
       if (d < bd + 1.5 && d - 1.5 < bd) { bd = d - 1.5; b = p; }
     });
@@ -1095,7 +1096,7 @@ export class Sim {
   breakPiece(p, dir, sold = false) {
     this.build.remove(p);
     this.dirty.delete(p);
-    const l = [p.id], miss = (o) => { this.gone.delete(o.k); this.gone.set(o.k, { t: o.t, m: o.m, L: o.L, x: o.x, z: o.z, d: o.d, r: o.r, f: o.f }); if (this.gone.size > 160) this.gone.delete(this.gone.keys().next().value); };
+    const l = [p.id], miss = (o) => { this.gone.delete(o.k); this.gone.set(o.k, { t: o.t, m: o.m, L: o.L, x: o.x, z: o.z, d: o.d, r: o.r, f: o.f, ...madeOf(o) }); if (this.gone.size > 160) this.gone.delete(this.gone.keys().next().value); };
     if (!sold) miss(p);
     for (const f of this.build.fallen()) { l.push(f.id); this.dirty.delete(f); miss(f); }
     this.emit({ e: 'broke', l, d: dir ? [+dir[0].toFixed(1), +dir[1].toFixed(1)] : null }, null);
@@ -1135,6 +1136,8 @@ export class Sim {
           q.aided = this.t + 0.3; // rot stands still here
           if (q.hp < R.maxHp(q) && this.t - q.hurtAt > 2) q.hp = Math.min(R.maxHp(q), q.hp + 6 * dt);
         }
+      } else if (p.t === 'hearth') { // by the fire small wounds are forgotten
+        for (const q of this.living()) if (hyp(q.x - p.cx, q.z - p.cz) < 3.6 && Math.abs(q.y - p.cy) < 1.5 && q.hp < 75 && this.t - q.hurtAt > 5) q.hp = Math.min(75, q.hp + 1.6 * dt);
       }
     }
   }
@@ -1347,6 +1350,7 @@ export class Sim {
     if (m.w !== undefined && !own(R.WEAPONS, m.w)) return;
     if (m.t === 'buy' && m.id !== undefined && !own(R.WEAPONS, m.id) && !own(R.GOODS, m.id) && !own(R.MATERIALS, m.id) && !own(R.CROPS, m.id) && !own(R.LARDER, m.id)) return;
     if (m.t === 'build' && !(m.p && own(R.PIECES, m.p.t) && (m.p.m === undefined || own(R.MATERIALS, m.p.m)))) return;
+    if (m.t === 'paint') return this.#paint(p, m);
     switch (m.t) {
       case 'move': return this.#move(p, m);
       case 'fire': return this.#fire(p, m);
@@ -1583,10 +1587,15 @@ export class Sim {
 
   #place(p, q) {
     if (p.state !== 'alive' || !q || !R.PIECES[q.t] || this.phase === 'over' || this.phase === 'lobby') return;
-    const P = R.PIECES[q.t], n = { t: q.t, m: P.fixed ? 'wood' : R.MATERIALS[q.m] ? q.m : 'wood', L: q.L | 0, x: q.x | 0, z: q.z | 0, d: q.d ? 1 : 0, r: (q.r | 0) & 3, f: q.f ? 1 : 0 };
-    const why = this.build.why(n.t, n.L, n.x, n.z, n.d);
+    const P = R.PIECES[q.t], n = { t: q.t, m: P.fixed ? 'wood' : R.MATERIALS[q.m] ? q.m : 'wood', L: q.L | 0, x: q.x | 0, z: q.z | 0, d: q.d ? 1 : 0, r: (q.r | 0) & (P.slot === 'D' ? 7 : 3), f: q.f ? 1 : 0 };
+    if (P.dye && q.c && goodPaint(n.t, q.c)) n.c = q.c; // cloth comes in the colour they asked for
+    if (P.many) {
+      n.v = Number.isInteger(q.v) && q.v >= 0 && q.v < variants(n.t) ? q.v : 0;
+      if (n.t === 'trophy' && n.v >= beaten(this.wave)) return this.no(p, 'Beat this boss first');
+    }
+    const why = this.build.why(n.t, n.L, n.x, n.z, n.d, n.f, n.r), at = mid(n);
     if (why) return this.no(p, why);
-    if (hyp(n.x * 3 + 1.5 - p.x, n.z * 3 + 1.5 - p.z) > 16) return this.no(p, 'Too far away');
+    if (hyp(at[0] - p.x, at[1] - p.z) > 16) return this.no(p, 'Too far away');
     const c = R.pieceCost(n.t, n.m, this.build.count(P.tower ? null : n.t)), a = this.#afford(p, c);
     if (a) return this.no(p, a);
     this.#charge(p, c);
@@ -1604,7 +1613,7 @@ export class Sim {
     const o = this.build.add(fresh(n));
     this.gone.delete(o.k);
     // whatever grows there has to go
-    if (n.L === 0) for (const i of treesNear(o.cx, o.cz, P.slot === 'E' ? 0.9 : 1.75)) if (P.slot !== 'E' || Math.abs(n.d ? buildWorld().trees[i].x - o.cx : buildWorld().trees[i].z - o.cz) < 0.75) fell(this, i, [this.rnd() - 0.5, this.rnd() - 0.5], p);
+    if (n.L === 0 && P.slot !== 'H') for (const i of treesNear(o.cx, o.cz, P.slot === 'E' ? 0.9 : P.slot === 'D' || P.slot === 'V' ? 0.8 : 1.75)) if (P.slot !== 'E' || Math.abs(n.d ? buildWorld().trees[i].x - o.cx : buildWorld().trees[i].z - o.cz) < 0.75) fell(this, i, [this.rnd() - 0.5, this.rnd() - 0.5], p);
     this.navT.fill(0);
     this.emit({ e: 'built', p: slim(o), by: p.id, ...(again ? { re: again } : null) }, null);
   }
@@ -1621,10 +1630,10 @@ export class Sim {
    */
   #mendAll(p, asking) {
     if (p.state !== 'alive' || this.phase === 'over' || this.phase === 'lobby') return;
-    const have = { ...this.stock, cash: p.money }, need = { wood: 0, stone: 0, metal: 0, cash: 0 }, near = (x, z) => hyp(x - p.x, z - p.z) < 70;
+    const have = { ...this.stock, cash: p.money }, need = Object.fromEntries([...R.MATS, 'cash'].map((k) => [k, 0])), near = (x, z) => hyp(x - p.x, z - p.z) < 70;
     const can = (c) => Object.keys(need).every((k) => (c[k] ?? 0) <= have[k] - need[k]), take = (c) => { for (const k in need) need[k] += c[k] ?? 0; };
     const hurt = [...this.build.all()].filter((o) => o.hp < o.max * 0.995 && near(o.cx, o.cz)).sort((a, b) => a.hp / a.max - b.hp / b.max);
-    const back = [...this.gone].filter(([, q]) => near(q.x * 3 + 1.5, q.z * 3 + 1.5)), slot = (q) => q.L * 4 + (R.PIECES[q.t].slot === 'F' ? 0 : R.PIECES[q.t].slot === 'E' ? 1 : 2);
+    const back = [...this.gone].filter(([, q]) => near(...mid(q))), slot = (q) => q.L * 8 + RANK[R.PIECES[q.t].slot];
     const price = (q) => Object.fromEntries(Object.entries(R.pieceCost(q.t, q.m, this.build.standing(q.t))).map(([k, n]) => [k, Math.ceil(n * 0.6)]));
     if (asking) {
       for (const o of hurt) take(this.#mending(o));
@@ -1646,7 +1655,7 @@ export class Sim {
       again = false;
       for (const [k, q] of back) {
         if (!this.gone.has(k)) continue;
-        const why = this.build.why(q.t, q.L, q.x, q.z, q.d), c = price(q);
+        const why = this.build.why(q.t, q.L, q.x, q.z, q.d, q.f, q.r), c = price(q);
         if (why === 'Something is already here') { this.gone.delete(k); continue; }
         if (why || !can(c)) continue;
         take(c);
@@ -1712,6 +1721,11 @@ export class Sim {
       o.look = 0;
       this.build.ver++;
       this.emit({ e: 'built', p: slim(o), by: p.id, up: 1 }, null);
+    } else if (m.k === 'next') { // another picture in the frame, another head on the wall
+      if (!P.many) return;
+      const n = o.t === 'trophy' ? Math.max(1, beaten(this.wave)) : variants(o.t);
+      o.v = ((o.v ?? 0) + 1) % n;
+      this.emit({ e: 'paint', id: o.id, v: o.v, by: p.id }, null);
     } else if (m.k === 'up') {
       if (P.fixed) return;
       const to = R.MATS[R.MATS.indexOf(o.m) + 1];
@@ -1722,8 +1736,21 @@ export class Sim {
       o.m = to;
       o.max = o.hp = this.#tough(p, o.t, to);
       this.build.ver++;
+      if (P.slot === 'E') this.build.dress(o);
       this.emit({ e: 'built', p: slim(o), by: p.id, up: 1 }, null);
     }
+  }
+
+  /** A brush for one side of one piece. s: 0 its front, 1 its back. */
+  #paint(p, m) {
+    const o = this.build.byId.get(m.id), c = m.c;
+    if (!o || p.state !== 'alive' || this.phase === 'over' || hyp(o.cx - p.x, o.cz - p.z) > 16 || !goodPaint(o.t, c)) return;
+    const k = twoFaced(o.t) && m.s ? 'c2' : 'c', cost = paintCost(c);
+    if ((o[k] ?? 0) === c) return;
+    if (p.money < cost) return this.no(p, 'Not enough money');
+    o[k] = c;
+    if (cost) { p.money -= cost; this.sendInv(p); }
+    this.emit({ e: 'paint', id: o.id, c: o.c ?? 0, c2: o.c2 ?? 0, by: p.id }, null);
   }
 
   #buy(p, m) {
@@ -1865,7 +1892,11 @@ const fresh = (n) => {
   return n;
 };
 const slim = (p) => ({ id: p.id, t: p.t, m: p.m, L: p.L, x: p.x, z: p.z, d: p.d, r: p.r, f: p.f, hp: Math.ceil(p.hp), max: p.max, by: p.by, b: p.b ?? 60, ...(p.lv ? { lv: p.lv, aim: p.aim, kills: p.kills, am: Math.round(p.am) } : null),
-  ...(p.t === 'plot' ? { crop: p.crop ?? '', g: +(p.g ?? 0).toFixed(3), wet: Math.round(p.wet ?? 0), weed: p.weed ? 1 : 0, wt: Math.round(p.wt ?? 60) } : null), ...(p.t === 'barrel' ? { n: p.n ?? 0 } : null), ...(p.off ? { off: 1 } : null), ...(p.store ? { store: { ...p.store } } : null) });
+  ...(p.t === 'plot' ? { crop: p.crop ?? '', g: +(p.g ?? 0).toFixed(3), wet: Math.round(p.wet ?? 0), weed: p.weed ? 1 : 0, wt: Math.round(p.wt ?? 60) } : null), ...(p.t === 'barrel' ? { n: p.n ?? 0 } : null), ...(p.off ? { off: 1 } : null), ...madeOf(p), ...(p.store ? { store: { ...p.store } } : null) });
+/** Colours, which picture, curtains drawn: what somebody has made of a piece. */
+const madeOf = (p) => ({ ...(p.c ? { c: p.c } : null), ...(p.c2 ? { c2: p.c2 } : null), ...(p.v ? { v: p.v } : null), ...(p.shut ? { shut: 1 } : null) });
+/** What has to stand before what, on one storey. */
+const RANK = { F: 0, V: 1, E: 1, R: 2, C: 3, D: 4, H: 4 };
 const SAVE = 3;
 /** Can this saved camp still be opened? The first version knew no wounds and no gifts; restore() fills them in. */
 export const goodSave = (s) => (s?.v === 1 || s?.v === 2 || s?.v === SAVE) && s.wave > 0 && Array.isArray(s.pieces) && s.players?.length > 0;

@@ -6,7 +6,8 @@
  * spikes and the places where their kind fell; the strong one goes through walls.
  */
 import { groundY, slopeAt, collidersNear, buildWorld, CELL } from './island.js';
-import { LEVELS, OLDL, STOREY, UP } from './build.js';
+import { LEVELS, OLDL, STOREY, UP, inCell } from './build.js';
+import { PIECES } from './rules.js';
 import { SITES, siteAt } from './ruins.js';
 
 export const NS = 1.5;
@@ -219,9 +220,11 @@ export class Nav {
     const bar = (W, n, w) => { if (n >= 0) W[n] = Math.max(W[n], w); };
     for (const p of this.b.all()) {
       const i0 = C0 + p.x * 2, j0 = C0 + p.z * 2;
-      if (p.t === 'wall' || p.t === 'window' || p.t === 'door' || p.t === 'barricade') {
-        const w = p.t === 'barricade' ? 200 + Math.min(250, p.hp / 6) : p.t === 'wall' ? SOLID + 330 + Math.min(560, p.hp / 4.5) : 260 + Math.min(500, p.hp / 4.5);
+      if (PIECES[p.t].slot === 'E') {
+        const w = PIECES[p.t].low ? 200 + Math.min(250, p.hp / 6) : p.t === 'wall' ? SOLID + 330 + Math.min(560, p.hp / 4.5) : 260 + Math.min(500, p.hp / 4.5);
         for (let a = 0; a < 2; a++) if (p.d === 0) bar(wz, at(p.L, i0 + a, j0 - 1), w); else bar(wx, at(p.L, i0 - 1, j0 + a), w);
+      } else if (PIECES[p.t].slot === 'D') { // round the furniture rather than into it
+        if (!PIECES[p.t].flat) { const n = at(p.L, C0 + Math.floor(p.cx / NS), C0 + Math.floor(p.cz / NS)); if (n >= 0) sharp[n] = Math.max(sharp[n], 12); }
       } else if (p.t === 'spikes' || p.t === 'plot') { for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) { const n = at(p.L, i0 + a, j0 + b); if (n >= 0) sharp[n] = p.t === 'plot' ? 3 : 16; } } else if (p.t === 'floor' && p.L === 0 && p.boxes.length) {
         // a foundation too tall to step onto has to be torn down or walked around
         const w = SOLID + 330 + Math.min(560, p.hp / 4.5), low = (x, z) => groundY(x, z) < p.cy - 0.75, open = (x, z) => this.b.get('F', 0, x, z) === undefined;
@@ -235,7 +238,7 @@ export class Nav {
       }
     }
     for (const p of this.b.all()) {
-      if (p.t !== 'stairs') continue;
+      if (p.t !== 'stairs' && p.t !== 'ladder') continue;
       const i0 = C0 + p.x * 2, j0 = C0 + p.z * 2, [ux, uz] = UP[p.r], put = (W, i, j, v) => { const n = at(p.L, i, j); if (n >= 0) W[n] = v; };
       // walls all round, then reopen the foot and link the head to the storey above
       for (let a = 0; a < 2; a++) { put(wz, i0 + a, j0 - 1, BLOCK); put(wz, i0 + a, j0 + 1, BLOCK); put(wx, i0 - 1, j0 + a, BLOCK); put(wx, i0 + 1, j0 + a, BLOCK); }
@@ -256,7 +259,7 @@ export class Nav {
     const look = (n) => { if (!seen[n]) { seen[n] = 1; this.#edges(n); } };
     for (const n of this.touched) look(n);
     for (const p of this.b.all()) if (p.L === 0) {
-      const i0 = C0 + p.x * 2, j0 = C0 + p.z * 2;
+      const fine = PIECES[p.t].slot === 'D', i0 = C0 + (fine ? inCell(p.x) : p.x) * 2, j0 = C0 + (fine ? inCell(p.z) : p.z) * 2;
       for (let j = Math.max(0, j0 - 2); j <= Math.min(NG - 1, j0 + 3); j++) for (let i = Math.max(0, i0 - 2); i <= Math.min(NG - 1, i0 + 3); i++) { const n = j * NG + i; if (seen[n] !== 2) { look(n); seen[n] = 2; now.push(n); } }
     }
     this.touched = now;
