@@ -175,6 +175,21 @@ export const ZOMBIES = {
   thief: { name: 'Scavenger', model: 'runner', hp: 64, spd: [4.5, 5.1], dmg: 5, pay: 55, r: 0.34, h: 1.72, reach: 1.4, cd: 0.9, scale: [0.92, 0.98], run: true, dodge: 0.55, dash: 0.55, vault: true, steals: true, tip: 'It wants your food, not you. Drop it before it gets away.' },
   wailer: { name: 'Wailer', model: 'wailer', hp: 95, spd: [2.4, 2.7], dmg: 9, pay: 62, r: 0.36, h: 2.0, reach: 1.5, cd: 1.2, scale: [1.0, 1.05], wails: 60, keep: 15, tip: 'It breathes in, then it screams, and every one of them comes. Kill it before it breathes in.' },
   mimic: { name: 'Mimic', model: 'stalker', hp: 230, spd: [5.6, 6.2], dmg: 17, pay: 110, r: 0.4, h: 1.3, reach: 1.6, cd: 0.9, scale: [1.16, 1.22], run: true, fours: true, dash: 0.7, leap: 8, vault: true, masks: true, tip: 'It wears the face of a friend. A friend carries a torch and makes a sound when walking. This does not.' },
+  // the ones who come later (newdead.js). own: has a way of its own and leaves the pack to its games; out: only under the open sky
+  officer: { name: 'Officer', model: 'officer', hp: 250, spd: [2.3, 2.6], dmg: 26, pay: 75, r: 0.38, h: 1.86, reach: 2.0, cd: 1.5, scale: [1.03, 1.08], swing: 1.05, skull: 0.3, own: true, tip: 'His sword stops your bullets. Block just as he strikes, then shoot while he reels.' },
+  listener: { name: 'Listener', model: 'listener', hp: 260, spd: [4.7, 5.3], dmg: 29, pay: 90, r: 0.38, h: 1.95, reach: 1.7, cd: 0.9, scale: [1.06, 1.12], run: true, blind: true, own: true, tip: 'It is blind, but it hears everything. Creep or stand still, and let it walk past.' },
+  clinger: { name: 'Clinger', model: 'clinger', hp: 85, spd: [4.0, 4.6], dmg: 11, pay: 60, r: 0.32, h: 1.1, reach: 1.3, cd: 1.1, scale: [0.8, 0.86], run: true, fours: true, leap: 7, clings: true, dash: 0.4, own: true, tip: 'It jumps on your back and covers your eyes. Swing your blade to throw it off.' },
+  poacher: { name: 'Poacher', model: 'poacher', hp: 170, spd: [2.6, 2.9], dmg: 20, pay: 75, r: 0.4, h: 1.85, reach: 1.7, cd: 1.1, scale: [1.02, 1.08], keep: 9, own: true, out: true, tip: 'He lays iron traps where you like to walk. Look at the ground, and set them off with your blade.' },
+  gravecaller: { name: 'Gravecaller', model: 'gravecaller', hp: 240, spd: [1.9, 2.2], dmg: 15, pay: 120, r: 0.4, h: 2.05, reach: 1.6, cd: 1.3, scale: [1.08, 1.14], keep: 15, own: true, out: true, tip: 'It wakes those you have killed. Kill it and they all fall again. The burnt do not get up.' },
+  gloom: { name: 'Gloom', model: 'gloom', hp: 300, spd: [2.5, 2.8], dmg: 25, pay: 95, r: 0.4, h: 2.1, reach: 1.75, cd: 1.1, scale: [1.1, 1.18], own: true, tip: 'No torch burns near it. When your light fails, step back. It cannot stand fire.' },
+  stitched: { name: 'Stitched', model: 'stitched', hp: 420, spd: [2.0, 2.3], dmg: 27, pay: 85, r: 0.5, h: 2.05, reach: 1.8, cd: 1.2, scale: [1.14, 1.2], skull: 0.3, own: true, tip: 'Two dead men in one skin. Shot, it comes apart and both go on. Fire and blasts finish both.' },
+  torn: { name: 'Torn Half', model: 'stitched', hp: 105, spd: [3.9, 4.4], dmg: 15, pay: 30, r: 0.34, h: 1.75, reach: 1.45, cd: 0.8, scale: [0.9, 0.94], run: true, own: true },
+  saboteur: { name: 'Saboteur', model: 'saboteur', hp: 150, spd: [3.6, 4.0], dmg: 15, pay: 100, r: 0.36, h: 1.8, reach: 1.5, cd: 1.0, scale: [0.98, 1.04], run: true, dash: 0.55, own: true, out: true, tip: 'He turns your towers against you. Kill him and they are yours again.' },
+  surgeon: { name: 'Surgeon', model: 'surgeon', hp: 260, spd: [2.7, 3.0], dmg: 17, pay: 130, r: 0.38, h: 1.95, reach: 1.6, cd: 0.9, scale: [1.05, 1.1], keep: 11, rots: true, own: true, tip: 'She sews the others together again, and every cut of hers goes bad. Kill her first.' },
+  shellback: { name: 'Shellback', model: 'shellback', hp: 620, spd: [1.5, 1.7], dmg: 34, pay: 140, r: 0.6, h: 1.85, reach: 2.0, cd: 1.6, scale: [1.24, 1.32], heavy: true, struct: 2.6, breaks: true, skull: 0.4, own: true, out: true, swing: 1.6, tip: 'No bullet breaks the shell. Shoot the legs, shoot when it lifts its arms, or turn it over with a grenade.' },
+  shade: { name: 'Shade', model: 'shade', hp: 230, spd: [2.9, 3.3], dmg: 28, pay: 130, r: 0.36, h: 2.0, reach: 1.75, cd: 1.7, scale: [1.06, 1.12], swing: 1.2, own: true, tip: 'Bullets go through it until it strikes. Dodge the blow, then shoot. Fire always hurts it.' },
+  pallbearer: { name: 'Pallbearer', model: 'pallbearer', hp: 1050, spd: [1.4, 1.6], dmg: 40, pay: 220, r: 0.6, h: 2.35, reach: 2.2, cd: 1.7, scale: [1.3, 1.38], heavy: true, struct: 3, breaks: true, skull: 0.26, own: true, out: true, swing: 1.6, tip: 'There are four more in his coffin. Kill him from far away, before he opens it.' },
+  flow: { name: 'Flow', model: 'flow', hp: 9999, spd: [3, 3], dmg: 30, pay: 0, r: 0.6, h: 3.1, reach: 2, cd: 9, scale: [1.62, 1.62], heavy: true, floats: true },
   // the two that keep the towers. chief: no limb comes off, nothing staggers it; swing: seconds a blow takes
   matron: { name: 'Sister Hollow', title: 'She never left the ward', model: 'matron', hp: 1500, spd: [2.35, 2.45], dmg: 21, pay: 420, r: 0.42, h: 2.2, reach: 1.85, cd: 1.1, scale: [1.14, 1.15], skull: 1, heavy: true, chief: true, swing: 1.05, leap: 7.5, wails: 24, tip: 'When the lamps go out she is behind you. Shoot the head, and never stand still in the dark.' },
   porter: { name: 'The Night Porter', title: 'He carries everything down', model: 'porter', hp: 3300, spd: [1.7, 1.8], dmg: 30, pay: 900, r: 0.52, h: 2.55, reach: 2.2, cd: 1.5, scale: [1.3, 1.32], skull: 1, heavy: true, chief: true, swing: 1.45, hook: 13, tip: 'Keep a pillar between you and his hook. Step aside when he lowers his shoulder.' },
@@ -199,10 +214,13 @@ export const BREAK = { soft: 0.75, wall: 0.5, smash: 0.5, fire: 0.55 };
 /** Kinds that carry something in their hands. */
 export const RIFLE = { shots: 3, gap: 0.13, aim: 1.05, reload: 2.6, bursts: 3 };
 /** The night on which each new horror is sure to show itself. */
-export const DEBUT = { 2: ['runner'], 3: ['thief'], 4: ['spitter', 'stalker'], 5: ['gunner', 'wailer'], 6: ['alpha', 'bloater'], 7: ['grappler'], 8: ['bulwark', 'still'], 9: ['digger', 'hexer'], 11: ['brute'], 12: ['firebug'] };
+export const DEBUT = { 2: ['runner'], 3: ['thief'], 4: ['spitter', 'stalker'], 5: ['gunner', 'wailer'], 6: ['alpha', 'bloater'], 7: ['grappler', 'officer'], 8: ['bulwark', 'still'], 9: ['digger', 'hexer'], 11: ['brute'], 12: ['firebug'],
+  13: ['listener'], 17: ['clinger'], 22: ['poacher'], 27: ['gravecaller'], 33: ['gloom'], 38: ['stitched'], 44: ['saboteur'], 53: ['surgeon'], 63: ['shellback'], 74: ['shade'], 85: ['pallbearer'] };
+/** Numbers for the later ones: traps each and at most, seconds a trap holds and what it takes; calls and bodies a call; how far the dark reaches; and so on. */
+export const DREADFUL = { snares: 3, most: 9, held: 2.1, bite: 15, calls: 4, raise: 3, dark: 9.5, rig: 2.6, turned: 26, sew: 2.1, ride: 9, shake: 3, parry: 0.8, bare: 1.9, ears: 3.3 };
 export const BURST = { dmg: 30, r: 4.2, dead: 210, struct: 240 };
 export const WARD = { share: 0.55, len: 9 };
-export const KINDS = [...Object.keys(ZOMBIES), 'captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
+export const KINDS = [...Object.keys(ZOMBIES), 'captain', 'motherrot', 'ironjaw', 'widow', 'tideking', 'toll', 'keeper', 'ebb', 'sterne', 'undertow'];
 
 export const BOSSES = {
   captain: { name: 'Captain Morrow', title: 'The Drowned', hp: 5200, spd: 1.75, dmg: 38, r: 0.85, h: 3.2, reach: 3.1, scale: 1.72, pay: 1200, struct: 4, abilities: ['slam', 'anchors', 'charge', 'crew'], hue: 'sea', hint: 'Block as the anchor falls. Step aside when it is drawn back.' },
@@ -210,6 +228,11 @@ export const BOSSES = {
   ironjaw: { name: 'Ironjaw', title: 'The Wreck Eater', hp: 22000, spd: 1.55, dmg: 52, r: 1.05, h: 3.4, reach: 3.2, scale: 1.88, pay: 3400, struct: 6, abilities: ['hurl', 'disks', 'hide', 'quake'], hue: 'ember', hint: 'Block left, right, then the head. Jump the shockwave.' },
   widow: { name: 'The Pale Widow', title: 'Who Waits Below', hp: 34000, spd: 3.0, dmg: 46, r: 0.7, h: 3.3, reach: 2.8, scale: 1.7, pay: 4800, struct: 3, abilities: ['storm', 'grip', 'shriek', 'blink', 'veil'], hue: 'crimson', hint: 'She is fast: block in her beat. Run round her red stars.' },
   tideking: { name: 'The Tide King', title: 'Lord of the Drowned', hp: 60000, spd: 1.7, dmg: 64, r: 1.1, h: 3.9, reach: 3.6, scale: 2.05, pay: 9000, struct: 6, abilities: ['surge', 'rift', 'thunder', 'grasp', 'court'], hue: 'gold', hint: 'Leave marked ground, fight his pull, jump the low swing.' },
+  toll: { name: 'Brother Toll', title: 'The Bell That Woke Them', hp: 62000, spd: 1.55, dmg: 60, r: 1.05, h: 3.6, reach: 3.3, scale: 1.92, pay: 10500, poise: 1.5, struct: 6, abilities: ['bells', 'knell', 'choir'], hue: 'gold', hint: 'He strikes in a rhythm. Listen, and block on every beat.' },
+  keeper: { name: 'The Lampkeeper', title: 'Keeper of the Dark', hp: 64000, spd: 1.9, dmg: 58, r: 0.8, h: 3.7, reach: 3.5, scale: 1.86, pay: 12000, poise: 1.6, struct: 4, abilities: ['dark', 'beam', 'oil', 'moths'], hue: 'lamp', hint: 'In the dark, turn round. Hide from his beam or dodge it.' },
+  ebb: { name: 'Ebb and Flow', title: 'The Sisters', hp: 66000, spd: 3.1, dmg: 54, r: 0.7, h: 3.2, reach: 2.8, scale: 1.62, pay: 13500, poise: 2.3, struct: 3, abilities: ['change', 'cross'], hue: 'sea', hint: 'One fights you, the other stands behind you. They change places.' },
+  sterne: { name: 'Admiral Sterne', title: 'Who Gave the Order', hp: 58000, spd: 2.4, dmg: 62, r: 0.75, h: 3.0, reach: 3.0, scale: 1.55, pay: 15500, poise: 1.7, struct: 4, abilities: ['flash', 'broadside', 'staff'], hue: 'gold', hint: 'His sword turns bullets. Put the gun away and block.' },
+  undertow: { name: 'The Undertow', title: 'It Knows You', hp: 72000, spd: 2.0, dmg: 66, r: 1.05, h: 3.9, reach: 3.4, scale: 1.98, pay: 26000, poise: 1.35, struct: 6, lives: 3, abilities: ['maw', 'wake', 'spears', 'stars', 'ground', 'bells', 'steps', 'yours', 'drown'], hue: 'crimson', hint: 'Three lives. In the last one, it is you.' },
 };
 /**
  * Their blows. c: seconds of warning before it lands. reach: metres beyond their own. arc: half the
@@ -224,6 +247,7 @@ export const MOVES = {
   attack3: { c: 0.68, reach: 0.7, arc: 0.9, k: 0.7, v: 4, b: 0.7 }, scissor: { c: 0.86, reach: 0.8, arc: 0.8, k: 1.2, v: 7, b: 1.2 },
   whirl: { c: 0.92, reach: 1.0, arc: 3.2, k: 1, v: 8, b: 1.1 }, thrust: { c: 0.9, reach: 2.2, arc: 0.38, k: 1.1, v: 8, b: 1.1 },
   stab: { c: 1.12, reach: 3.3, w: 0.78, k: 1.5, v: 10, red: 'side' }, low: { c: 1.15, reach: 2.3, arc: 3.2, k: 1.25, v: 5, red: 'jump' },
+  toll: { c: 1.3, reach: 13, arc: 3.2, k: 0.62, v: 5, b: 0.75 },
   grab: { c: 1.15, reach: 1.0, arc: 0.75, k: 1.6, v: 9, red: 'back' }, flop: { c: 1.2, reach: 1.5, arc: 3.2, k: 1.4, v: 9, red: 'back' },
 };
 /**
@@ -261,6 +285,37 @@ export const STRINGS = {
     { L: 1, w: 3, s: [['whirl', 0.84], ['whirl', 0.62], ['chop', 1.0]] }, { L: 1, w: 2.6, s: [['low', 1.1], ['chop', 0.78]] },
     { L: 1, w: 2.2, s: [['thrust', 0.82], ['thrust', 0.5], ['stab', 1.0]] }, { L: 1, w: 2, s: [['backhand', 0.8], ['grab', 1.04]] }, { L: 1, w: 2.8, dash: 14, s: [['stab', 1.02]] },
   ],
+  // rings of sound: you block those as well, one beat after the other
+  toll: [
+    { L: 0, w: 3.4, s: [['toll'], ['toll', 0.66], ['toll', 0.66]] }, { L: 0, w: 2.6, s: [['chop', 1.0], ['chop', 0.8]] }, { L: 0, w: 2.4, s: [['backhand'], ['sweep', 0.66]] },
+    { L: 0, w: 2, s: [['low']] }, { L: 0, w: 2.2, dash: 11, s: [['chop', 1.1]] },
+    { L: 1, w: 3.6, s: [['toll', 1.1], ['toll', 0.54], ['toll', 0.54], ['toll', 0.92], ['toll', 0.44]] }, { L: 1, w: 2.6, s: [['backhand', 0.8], ['sweep', 0.54], ['chop', 0.54], ['toll', 1.0]] },
+    { L: 1, w: 2.2, s: [['toll', 1.0], ['toll', 0.5], ['stab', 1.1]] }, { L: 1, w: 2, s: [['sweep', 0.8], ['grab', 1.06]] },
+  ],
+  keeper: [
+    { L: 0, w: 3, s: [['thrust'], ['thrust', 0.56]] }, { L: 0, w: 2.6, s: [['sweep'], ['backhand', 0.64]] }, { L: 0, w: 2.2, s: [['stab']] }, { L: 0, w: 2, s: [['whirl', 0.96], ['low', 1.1]] },
+    { L: 0, w: 2.4, dash: 13, s: [['thrust', 1.0]] },
+    { L: 1, w: 3, s: [['thrust', 0.8], ['thrust', 0.44], ['whirl', 0.72], ['chop', 0.92]] }, { L: 1, w: 2.4, s: [['backhand', 0.8], ['stab', 1.02]] }, { L: 1, w: 2.2, s: [['sweep', 0.78], ['grab', 1.04]] },
+    { L: 1, w: 2.8, dash: 14, s: [['stab', 1.0], ['backhand', 0.66]] },
+  ],
+  ebb: [
+    { L: 0, w: 3, s: [['attack'], ['attack3', 0.44], ['attack', 0.44]] }, { L: 0, w: 2.4, s: [['whirl'], ['scissor', 0.7]] }, { L: 0, w: 2, s: [['stab', 1.04]] }, { L: 0, w: 2.6, dash: 13, s: [['scissor', 0.96]] }, { L: 0, w: 2.2, s: [['attack3'], ['whirl', 0.62]] },
+    { L: 1, w: 3, s: [['attack', 0.62], ['attack3', 0.44], ['attack', 0.44], ['attack3', 0.44], ['scissor', 0.8]] }, { L: 1, w: 2.4, s: [['whirl', 0.82], ['whirl', 0.56], ['low', 1.04]] },
+    { L: 1, w: 2.2, s: [['attack', 0.62], ['grab', 1.0]] }, { L: 1, w: 2.8, dash: 15, s: [['stab', 1.02], ['whirl', 0.66]] },
+  ],
+  sterne: [
+    { L: 0, w: 3, s: [['sweep', 0.84], ['backhand', 0.52], ['chop', 0.76]] }, { L: 0, w: 2.6, s: [['chop'], ['sweep', 0.6]] }, { L: 0, w: 2.4, s: [['stab', 1.06]] }, { L: 0, w: 2, s: [['backhand', 0.8], ['low', 1.08]] },
+    { L: 0, w: 2.8, dash: 13, s: [['sweep', 0.98], ['backhand', 0.5]] },
+    { L: 1, w: 3.2, s: [['sweep', 0.72], ['backhand', 0.44], ['sweep', 0.44], ['backhand', 0.44], ['chop', 0.86]] }, { L: 1, w: 2.8, s: [['chop', 0.86], ['backhand', 0.46], ['stab', 1.00]] },
+    { L: 1, w: 2.4, s: [['backhand', 0.72], ['sweep', 0.44], ['low', 1.0], ['chop', 0.74]] }, { L: 1, w: 2, s: [['boot', 0.72], ['stab', 0.98]] }, { L: 1, w: 3, dash: 15, s: [['stab', 1.02], ['sweep', 0.58], ['backhand', 0.44]] },
+  ],
+  undertow: [
+    { L: 0, M: 1, w: 3, s: [['hookL', 0.8], ['hookR', 0.52], ['chop', 0.84]] }, { L: 0, M: 1, w: 2.4, s: [['sweep'], ['low', 1.12]] }, { L: 0, M: 1, w: 2.2, s: [['grab']] }, { L: 0, M: 1, w: 2.4, s: [['stab', 1.06]] },
+    { L: 0, M: 1, w: 2.6, dash: 13, s: [['hookR', 1.0], ['hookL', 0.5]] },
+    { L: 1, M: 1, w: 3, s: [['hookL', 0.72], ['hookR', 0.44], ['hookL', 0.44], ['sweep', 0.62], ['stab', 1.0]] }, { L: 1, M: 1, w: 2.8, dash: 15, s: [['grab', 1.06], ['chop', 0.8]] }, { L: 1, M: 1, w: 2.4, s: [['hookR', 0.74], ['backhand', 0.5], ['low', 1.06]] }, { L: 1, M: 1, w: 2.2, s: [['chop', 0.84], ['chop', 0.6], ['stab', 1.0]] },
+    { L: 2, w: 3.4, s: [['sweep', 0.68], ['backhand', 0.44], ['sweep', 0.44], ['chop', 0.72]] }, { L: 2, w: 2.8, s: [['backhand', 0.68], ['stab', 0.98]] }, { L: 2, w: 2.6, s: [['chop', 0.8], ['sweep', 0.44], ['low', 1.00]] },
+    { L: 2, w: 2.2, s: [['boot', 0.7], ['chop', 0.7], ['backhand', 0.44]] }, { L: 2, w: 3.2, dash: 15, s: [['stab', 1.02], ['backhand', 0.52], ['sweep', 0.44]] },
+  ],
 };
 /** The duel itself, for both sides. */
 export const DUEL = {
@@ -274,12 +329,16 @@ export const DUEL = {
   kneel: 5.5, brink: 7, spare: 0.16, reach: 3.7, stand: 0.80, finish: 2.4, stroke: 1.1, rise: 3.1, // on its knees; the last stroke; up once more
   pause: [1.15, 0.75], quick: 0.94, // between two strings, by life; and how much faster they are in the second
 };
-export const BOSS_ORDER = ['captain', 'motherrot', 'ironjaw', 'widow', 'tideking'];
+export const BOSS_ORDER = ['captain', 'motherrot', 'ironjaw', 'widow', 'tideking', 'toll', 'keeper', 'ebb', 'sterne', 'undertow'];
+/** What the last of them shrinks to once it looks like one of you. */
+export const FACE = { scale: 1.42, h: 2.55, r: 0.6, spd: 3.1 };
 export const ABILITY = {
   slam: 'Anchor Slam', charge: 'Riptide Charge', crew: 'Call the Crew', bile: 'Bile Rain', breath: 'Plague Breath', brood: 'Burst Brood',
   hurl: 'Scrap Hurl', hide: 'Iron Hide', quake: 'Quake Stomp', shriek: 'Shriek', blink: 'Blink', veil: 'Shadow Veil',
   anchors: 'Ghost Anchors', leech: 'Life Leech', disks: 'Forge Rings', storm: 'Crimson Storm', grip: 'Crimson Grip', rift: 'Rift Spears',
   surge: 'Tidal Surge', thunder: 'Thunder Call', grasp: 'Drowning Grasp', court: 'Court of the Drowned',
+  bells: 'Falling Bells', knell: 'Death Knell', choir: 'Call the Choir', dark: 'Lights Out', beam: 'The Great Beam', oil: 'Burning Oil', moths: 'Moths', change: 'Change Places', cross: 'Crossing Tides',
+  flash: 'One Cut', broadside: 'Broadside', staff: 'Officers, to Me', maw: 'The Maw', wake: 'Black Wake', spears: 'Rift Spears', stars: 'Red Stars', ground: 'The Ground Remembers', steps: 'Behind You', yours: 'Your Own Gun', drown: 'Everyone It Took',
 };
 export const isBossWave = (w) => w % 10 === 0;
 export const bossFor = (w) => BOSS_ORDER[(w / 10 - 1) % BOSS_ORDER.length];
@@ -287,7 +346,7 @@ export const bossLap = (w) => Math.floor((w / 10 - 1) / BOSS_ORDER.length);
 
 // ------------------------------------------------------------------- waves --
 /** They grow tougher until the twentieth night, and from then on only a little: late nights are to be dangerous, not long. */
-export const hpScale = (w) => 1 + 0.085 * (Math.min(w, 20) - 1) + 0.02 * Math.max(0, w - 20);
+export const hpScale = (w) => 1 + 0.085 * (Math.min(w, 20) - 1) + 0.02 * Math.max(0, Math.min(w, 50) - 20) + 0.006 * Math.max(0, w - 50);
 export const dmgScale = (w) => 1 + 0.032 * (w - 1);
 export const payScale = (w) => 1 + 0.07 * (w - 1);
 export const speedScale = (w) => 1 + Math.min(0.32, 0.013 * (w - 1));
@@ -312,7 +371,7 @@ export const spare = (plan) => Math.ceil(plan / 3);
  * their wits about them. t: what the night is worth, where that is not its number (see the story)
  */
 export function waveCount(w, players, t = w) {
-  const n = Math.min(100, 10 + 2.9 * (t - 1) - Math.max(0, 5 - t) * 0.75) * (isBossWave(w) ? 0.55 : 1);
+  const n = (Math.min(100, 10 + 2.9 * (t - 1) - Math.max(0, 5 - t) * 0.75) - Math.min(18, 2.5 * Math.max(0, t - 50)) - 0.3 * Math.max(0, Math.min(t, 100) - 57)) * (isBossWave(w) ? 0.55 : 1);
   return Math.round(n * crowdScale(players));
 }
 export function waveMix(w) {
@@ -333,6 +392,18 @@ export function waveMix(w) {
   on('firebug', 12, 1.3, 0.26);
   on('wailer', 5, 0.8, 0.12);
   on('still', 8, 0.9, 0.12);
+  on('officer', 7, 1.2, 0.16);
+  on('listener', 13, 1.1, 0.16);
+  on('clinger', 17, 1.2, 0.16);
+  on('poacher', 22, 0.8, 0.12);
+  on('gravecaller', 27, 0.6, 0.1);
+  on('gloom', 33, 0.8, 0.12);
+  on('stitched', 38, 1.0, 0.14);
+  on('saboteur', 44, 0.7, 0.12);
+  on('surgeon', 53, 0.7, 0.1);
+  on('shellback', 63, 0.9, 0.12);
+  on('shade', 74, 1.0, 0.12);
+  on('pallbearer', 85, 0.6, 0.1);
   return m; // an alpha leads a pack; they are not drawn from the crowd
 }
 

@@ -7,7 +7,7 @@ import { ST, FLAG, KI, STATE } from './states.js';
 import { PHASES, GUNS, KINDS, BOSSES, TICK } from './rules.js';
 
 /** Raised whenever phones and servers of different age could no longer understand each other. */
-export const NET = 7;
+export const NET = 8;
 const PST = ['alive', 'down', 'dead', 'aboard'];
 /** What a survivor's hands are at; the number is what travels. */
 export const BUSY = { heal: 1, self: 2, revive: 3, reload: 4, cure: 5, eat: 6, drink: 7, cook: 8, sleep: 9, fish: 10, work: 11, open: 12, mast: 13, call: 14, finish: 15 };
@@ -60,7 +60,7 @@ const HEAD = [w8, w16, w16, w16, w16];
 const PCOL = [['yaw', 2], ['pitch', 1], ['fl', 1], ['gun', 1], ['hp', 1], ['armor', 1], ['do', 1], ['rev', 1], ['bleed', 1], ['rot', 2], ['age', 1]].map(([k, n]) => [P[k], n]);
 const FULL = 1, STEP = 2;
 
-function whole(z) { w16(z[0]); w16(z[1]); w16(z[2]); w16(z[3]); w8(z[4]); w8(z[5]); w16(z[6]); w8(z[7]); w16(z[8]); }
+function whole(z) { w16(z[0]); w16(z[1]); w16(z[2]); w16(z[3]); w8(z[4]); w8(z[5]); w8(z[6]); w16(z[6] >> 8); w8(z[7]); w16(z[8]); }
 
 /** Bytes that turn picture a into picture f. Without an a, the whole of f. Returns null when nothing happened, unless told to say so. */
 export function pack(f, a = null, always = false) {
@@ -106,7 +106,7 @@ export function pack(f, a = null, always = false) {
       if (dx || dz) { if (dx >= -8 && dx < 8 && dz >= -8 && dz < 8) { k |= 1; w8(((dx + 8) << 4) | (dz + 8)); } else { k |= 2; w8(dx); w8(dz); } }
       if (dy) { k |= 4; w8(dy); }
       if (z[5] !== q[5]) { k |= 8; w8(z[5]); }
-      if (z[6] !== q[6]) { k |= 16; w16(z[6]); }
+      if (z[6] !== q[6]) { k |= 16; w8(z[6]); w16(z[6] >> 8); }
       if (z[7] !== q[7]) { k |= 32; w8(z[7]); }
       if (z[8] !== q[8]) { k |= 64; w16(z[8]); }
     }
@@ -147,7 +147,7 @@ export class Album {
       PCOL.forEach(([col, w], b) => { if (k & (1 << (b + 4))) p[col] = w > 1 ? u16() : col === P.pitch ? i8() : u8(); });
       f.ps.push(p);
     }
-    const whole = () => [u16(), i16(), i16(), i16(), u8(), u8(), u16(), u8(), u16()];
+    const whole = () => [u16(), i16(), i16(), i16(), u8(), u8(), u8() | (u16() << 8), u8(), u16()];
     const out = new Set();
     for (let c = u8(); c > 0; c--) out.add(u8());
     if (kind === STEP) a.zs.forEach((q, j) => {
@@ -158,7 +158,7 @@ export class Album {
       if (k & 1) { const v = u8(); z[1] += (v >> 4) - 8; z[3] += (v & 15) - 8; } else if (k & 2) { z[1] += i8(); z[3] += i8(); }
       if (k & 4) z[2] += i8();
       if (k & 8) z[5] = u8();
-      if (k & 16) z[6] = u16();
+      if (k & 16) z[6] = u8() | (u16() << 8);
       if (k & 32) z[7] = u8();
       if (k & 64) z[8] = u16();
       f.zs.push(z);

@@ -8,6 +8,7 @@ import { FIRE, CAMP_Y, groundY } from './island.js';
 import { ST, wrap, absent } from './states.js';
 import { seesFar } from './pack.js';
 import { SITES, siteAt, storeyOf, cellAt } from './ruins.js';
+import { hears } from './newdead.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot, S = R.SENSE;
@@ -65,6 +66,7 @@ function shine(sim, p) {
   const low = p.fl & R.PF.sneak ? S.low : 1;
   if (sim.phase !== 'night' && !p.in) return S.day * low; // inside it is always night
   let r = (S.dark + (hyp(p.vx, p.vz) > 4.4 ? 3 : 0)) * low;
+  if (p.dim) return r; // nothing shines in there
   if (p.fl & R.PF.light) r = Math.max(r, S.torch);
   if (lit(sim, p)) r = Math.max(r, S.lamp);
   if (sim.t - (p.flash ?? -9) < 0.8) r = Math.max(r, S.flash);
@@ -94,6 +96,7 @@ export function senses(sim, dt) {
 }
 
 function notices(sim, z, p) {
+  if (R.ZOMBIES[z.kind]?.blind) return hears(sim, z, p, hyp(p.x - z.x, p.z - z.z) + Math.abs(p.y - z.y) * 1.5);
   if (sim.known || p.state === 'down') return true;
   const dx = p.x - z.x, dz = p.z - z.z, up = Math.abs(p.y - z.y), d = hyp(dx, dz), far = d + up * 1.5;
   if (far < 1.7) return true;

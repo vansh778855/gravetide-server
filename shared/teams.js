@@ -23,6 +23,7 @@ const fresh = (z, st, dur = 0) => { z.st = st; z.t = 0; z.dur = dur; z.did = fal
 const TRADE = {
   walker: 'any', fisher: 'front', bulwark: 'front', runner: 'side', stalker: 'side', digger: 'side',
   crawler: 'wait', grappler: 'wait', bloater: 'wait', spitter: 'back', gunner: 'back', hexer: 'back', firebug: 'back', wailer: 'back',
+  officer: 'front', stitched: 'any', torn: 'any', gloom: 'side', shade: 'side', shellback: 'front',
 };
 /** Your hands are full, and they have been waiting for that. */
 export const HANDS = new Set(['reload', 'heal', 'cure', 'open', 'revive', 'sleep', 'work', 'cook']);

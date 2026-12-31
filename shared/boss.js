@@ -5,6 +5,7 @@ import { ST, wrap, turn, KI, absent } from './states.js';
 import { portal } from './extras.js';
 import { SITES } from './ruins.js';
 import { spirit, stricken, steady, choose, strike, contact, mind, favourite } from './duel.js';
+import { deeds, has, born, turned } from './deep.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot;
@@ -24,6 +25,7 @@ export function spawnBoss(sim, kind, lap) {
   sim.bossDue = false;
   sim.ring = null;
   sim.emit({ e: 'spawn', id: o.id, k: KI[kind], x: +x.toFixed(2), z: +z.toFixed(2), rise: 0, look: 0, s: B.scale }, null);
+  born(sim, o);
   sim.emit({ e: 'boss', b: sim.bossInfo() }, null);
   return o;
 }
@@ -32,6 +34,7 @@ export function spawnBoss(sim, kind, lap) {
 export function bossHurt(sim, z, n, head, how) {
   if (z.hard > sim.t) n *= head ? 0.8 : 0.2;
   if (how === 'fire') n *= 0.6;
+  n = turned(sim, z, n, head, how);
   // it remembers what hurts it. A gun that has done too much of the work finds its skin grown over
   const g = sim.gun;
   if (g && (how === 'gun' || how === 'blast')) {
@@ -333,6 +336,8 @@ const A = {
   court: { mark: true, start(s, z) { go(z, ST.cast, 2.0); }, run(s, z) { if (!z.step && z.t > 0.6) { z.step = 1; const n = s.active().length; summon(s, z, ['brute', ...[...Array(5 + 2 * n)].map((_, i) => ['fisher', 'runner', 'spitter', 'walker'][i % 4])]); } } },
 };
 
+Object.assign(A, deeds(summon, A));
+
 /** It does not fit through that door. So it stands before it, and sends others in. */
 function besiege(sim, z, dt, s, settle) {
   const x = s.door.x + s.door.nx * 9, y = s.door.z + s.door.nz * 9, d = hyp(x - z.x, y - z.z), t = sim.t;
@@ -436,7 +441,7 @@ export function bossThink(sim, z, dt) {
     }
     if (z.cd <= 0) {
       const mad = z.hp < z.max * 0.35 ? 0.72 : 1, greedy = z.greedy > sim.t, s = dy < 2.4 && (z.dirOk || d < 3) ? choose(sim, z, tgt, d) : null;
-      const ready = greedy && s ? [] : B.abilities.filter((k) => !A[k].mark && z.abil[k] <= sim.t && A[k].can(sim, z, d));
+      const ready = greedy && s ? [] : B.abilities.filter((k) => !A[k].mark && has(z, k) && z.abil[k] <= sim.t && A[k].can(sim, z, d));
       // up close it mostly fights with its hands; what it can do besides comes in between, or when they keep away
       if (ready.length && (!s || (z.since > 0 && sim.rnd() < (d > 7 ? 0.7 : 0.5)))) {
         const U = (z.shown ??= {});

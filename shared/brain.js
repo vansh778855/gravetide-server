@@ -14,6 +14,7 @@ import { drill } from './teams.js';
 import { bagTake } from './home.js';
 import { aware, rumour } from './senses.js';
 import { SITES, siteAt } from './ruins.js';
+import { FIRST, DEEDS, latch } from './newdead.js';
 import { CLING, descend, lair, lightsOut } from './haunt.js';
 import * as R from './rules.js';
 
@@ -31,18 +32,18 @@ const rest = (sim, z, dt) => { if (z.t >= z.dur) go(z, ST.move); sim.fall(z, dt)
 const reach = (z, K) => (z.low && !K.crawl ? 1.35 : K.reach) * z.scale - ((z.lost & ARMS) === ARMS ? 0.3 : 0);
 const bite = (z) => ((z.lost & ARMS) === ARMS ? 0.65 : z.lost & ARMS ? 0.8 : 1);
 /** Kinds with a trade of their own do not wait about with the pack. */
-const plain = (K) => !K.heavy && !K.hook && !K.magic && !K.bursts && !K.ranged && !K.leap && !K.rifle && !K.shield && !K.digs && !K.hurls && !K.steals && !K.wails && !K.still;
+const plain = (K) => !K.heavy && !K.hook && !K.magic && !K.bursts && !K.ranged && !K.leap && !K.rifle && !K.shield && !K.digs && !K.hurls && !K.steals && !K.wails && !K.still && !K.own;
 /** Jobs that do not need to see you. */
 const OWN = new Set(['back', 'hide', 'stack']);
 /** Who has the sense to use what stands about, and to wait for the others. */
-const sly = (K) => !K.heavy && !K.shield && !K.steals && !K.still && !K.leads && !K.wails && !K.bursts;
+const sly = (K) => !K.heavy && !K.shield && !K.steals && !K.still && !K.leads && !K.wails && !K.bursts && !K.own;
 /** Can it get through that? */
 export const gives = (z, o) => !o.old && (z.lap !== undefined || R.ZOMBIES[z.kind].breaks ? o.t !== 'spikes' && o.t !== 'plot' : R.SOFT.has(o.t));
 /** How likely it is to throw itself aside when somebody draws a bead. */
 export const nimble = (sim, z, K) => (z.low || z.shield > 0 || z.mask ? 0 : K.dash ?? (z.smart && sly(K) && z.wit < (sim.wave < 4 ? 0.25 : 0.45) ? 0.4 : 0));
 
 /** Whom to hunt: near, hurt, busy or alone, and not already mobbed. */
-function prey(sim, z) {
+export function prey(sim, z) {
   let p = sim.players.get(z.aim);
   if (p && (absent(p) || (z.den && p.yard !== z.den))) p = null;
   if (p && sim.t < z.aimAt) return p;
@@ -92,6 +93,7 @@ export function evade(sim, z, from) {
 
 // ------------------------------------------------------------ looking for you --
 /** Can it walk there in a straight line? */
+export const straight = (sim, z, x, y) => free(sim, z, x, y);
 function free(sim, z, x, y) {
   const s = siteAt(z.x, z.z);
   if (s) return siteAt(x, y) === s && Math.abs(sim.build.surface(x, y, z.y + 0.2) - z.y) < 0.4 && sim.build.clear(z.x, z.y + 0.7, z.z, x, z.y + 0.7, y) && !sim.build.blocked(x, y, z.y);
@@ -194,7 +196,7 @@ function ringside(sim, z, p, flat, dt, K) {
 }
 
 /** Move while keeping the eyes on somebody. */
-function strafe(sim, z, p, tx, tz, sp, dt) {
+export function strafe(sim, z, p, tx, tz, sp, dt) {
   const dx = tx - z.x, dz = tz - z.z, l = hyp(dx, dz) || 1, ox = z.x, oz = z.z, m = Math.min(sp * dt, l);
   z.yaw = turn(z.yaw, ang(z, p), dt * 5);
   sim.shove(z, (dx / l) * m, (dz / l) * m);
@@ -283,6 +285,7 @@ function blinkAway(sim, z, p) {
 
 // -------------------------------------------------- things that take a moment --
 const DOING = {
+  ...DEEDS,
   [ST.rise]: rest,
   [ST.stagger]: rest,
   [ST.getup]: rest,
@@ -354,12 +357,13 @@ const DOING = {
       const at = { x, y, z: q }, a = z.yaw;
       z.did = true;
       sim.fair(p, () => flatD(at, p) < 1.6 && Math.abs(p.y - at.y) < 1.8, () => {
+        if (K.clings && latch(sim, z, p)) return;
         sim.hurt(p, K.dmg * 1.6 * R.dmgScale(sim.tier), z, 'maul');
         sim.emit({ e: 'knock', v: [Math.sin(a) * 5, 2.2, Math.cos(a) * 5] }, p.id);
       });
       break;
     }
-    if (u < 1 || z.hp <= 0) return;
+    if (u < 1 || z.hp <= 0 || z.st !== ST.leap) return;
     const hit = z.did;
     sim.shove(z, 0, 0);
     go(z, ST.move);
@@ -748,7 +752,7 @@ const DOING = {
 
 // ------------------------------------------------------------ tricks of a trade --
 /** Fight from where the bullets are thinner. */
-function hang(sim, z, p, flat, dt, K) {
+export function hang(sim, z, p, flat, dt, K) {
   if (z.low || flat > (K.ranged ?? K.magic) * 0.85 || !sees(sim, z, p)) return false;
   const a = Math.atan2(z.x - p.x, z.z - p.z), away = flat < K.keep, b = a + z.orbit * (away ? 0.35 : 0.5), r = away ? K.keep + 2.5 : Math.max(K.keep, flat);
   z.st = ST.move;
@@ -1234,6 +1238,7 @@ function decide(sim, z, p, flat, dy, K) {
   if (smart && sim.lore.spikes) sim.build.around(z.x - 4, z.z - 4, z.x + 4, z.z + 4, (o) => { if (o.t === 'spikes') skirt(z, o.cx, o.cz, 1.9 + z.r); });
 }
 
+const KEEPS = new Set(['wailer', 'spitter', 'hexer', 'firebug', 'gravecaller', 'gunner', 'poacher', 'surgeon']);
 /** Over a barricade or through a window, if there is room on the far side. */
 const Q2 = [0, 0];
 function climb(sim, z, w, K) {
@@ -1270,13 +1275,15 @@ function roam(sim, z, dt, K) {
   const flat = flatD(z, p), dy = p.y - z.y, dist = hyp(flat, dy * 1.3), R0 = reach(z, K), fled = z.flee > sim.t;
   if (p.ghost && flat < 3 && Math.abs(dy) < 2.6) return search(sim, z, p);
   if (sim.ring && hot && ringside(sim, z, p, flat, dt, K)) return;
+  if ((hot || K.out) && !fled && FIRST[z.kind]?.(sim, z, real, dt, K)) return;
   if (hot && z.cd <= 0 && !fled && flat < R0 + 0.1 && Math.abs(dy) < 1.5 && !K.bursts && sees(sim, z, p)) { sim.strike(z, 'player', ang(z, p), K.swing ?? (K.heavy ? 1.5 : K.run ? 0.72 : 0.95)); return; }
   if (z.job && !fled && (hot || OWN.has(z.job.k))) { // part of something: whoever walks behind steel still throws and shoots
     const own = z.job.k === 'shelter' && !p.ghost && (z.kind === 'wailer' ? sim.t > (z.wailAt ?? 0) : z.cd <= 0);
     if (own && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
     if (drill(sim, z, dt, K, wary)) return;
   }
-  if (!p.ghost && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
+  const bold = KEEPS.has(z.kind) && sim.last && sim.weak > 0.2; // the last ones stop hanging back
+  if (!p.ghost && !bold && SPECIAL[z.kind]?.(sim, z, p, flat, dy, dt, K)) return;
 
   if ((z.think -= dt) <= 0) {
     z.think = 0.22 + sim.rnd() * 0.12;

@@ -3,6 +3,7 @@ import { FIRE } from './island.js';
 import { ST } from './states.js';
 import * as R from './rules.js';
 import { stun } from './brain.js';
+import { traitor } from './newdead.js';
 
 const hyp = Math.hypot, f2 = (n) => +n.toFixed(2);
 /** Lower is better, in the order of R.AIMS. */
@@ -107,6 +108,7 @@ const ACT = {
 
 /** One machine, one tick. */
 export function work(sim, p, dt) {
+  if (p.turned) return traitor(sim, p, dt, MOUTH[p.t]);
   const T = R.TOWERS[p.t];
   p.cd = (p.cd ?? 0) - dt;
   p.look = (p.look ?? sim.rnd() * 0.3) - dt;

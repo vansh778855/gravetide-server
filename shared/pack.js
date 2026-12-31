@@ -73,10 +73,10 @@ export function afraid(sim, keep = 1) {
 // ------------------------------------------------------------------ orders --
 /** Twice a second, while it is dark: leaders look at the ground and send their dead. */
 export function orders(sim) {
-  const t = sim.t, press = (sim.press ??= new Map()), old = sim.flight ? 0 : t - sim.nightAt - R.OLD;
+  const t = sim.t, press = (sim.press ??= new Map()), old = sim.flight ? 0 : t - sim.nightAt - (sim.wave > 50 ? R.OLD * 0.72 : R.OLD);
   if (old > 0) { // no night goes on for ever: towards morning they rot where they stand
     if (!sim.weak) sim.emit({ e: 'pale' }, null);
-    sim.weak = Math.min(2, 0.05 + old / 110);
+    sim.weak = Math.min(3, 0.05 + old / (sim.wave > 50 ? 80 : 110));
   }
   press.clear();
   let thief = false, smart = false, big = false, shut = 0, all = 0;

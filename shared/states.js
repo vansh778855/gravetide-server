@@ -1,4 +1,4 @@
-/** What a body is doing, as it travels over the network (six bits), and two helpers for angles. */
+/** What a body is doing, as it travels over the network (one byte), and two helpers for angles. */
 import { clamp } from './rng.js';
 import { KINDS } from './rules.js';
 
@@ -11,10 +11,11 @@ export const ST = {
   nest: 52, cling: 53, drop: 54, drag: 55, // under a bed, on the ceiling, down from there, and out from under
   kneel: 56, recoil: 57, finish: 58, rage: 59, // a boss: out of balance, thrown back, struck down, and up once more
   taunt: 60, // look at me, and not behind you
+  ride: 61, set: 62, call: 63, rig: 64, sew: 65, open: 66, // on your back, a trap laid, the dead called, a tower turned, a limb put back, a coffin opened
 };
 /** And what can be seen on it besides, in the bits above the state. */
-export const FLAG = { hard: 64, veil: 128, burn: 256, helm: 512, shield: 1024, sack: 2048, led: 4096, awake: 8192, mask: 16384, sure: 32768 };
-export const STATE = 63;
+export const FLAG = { hard: 256, veil: 512, burn: 1024, helm: 2048, shield: 4096, sack: 8192, led: 16384, awake: 32768, mask: 65536, sure: 131072 };
+export const STATE = 255;
 /** Out of everybody's reach: offline, dead until dawn, or already on board. */
 export const absent = (p) => p.gone || p.state === 'dead' || p.state === 'aboard';
 export const KI = Object.fromEntries(KINDS.map((k, i) => [k, i]));

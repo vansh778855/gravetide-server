@@ -72,7 +72,7 @@ const BITES = new Set(['hit', 'maul', 'hook', 'choke', 'burst', 'grab']);
 
 /** The bitten limb: the side the blow came from; those on the ground go for the legs. Returns its number or -1. */
 export function infect(sim, p, z, how) {
-  if (!BITES.has(how) || !z || z.kind === undefined || sim.rnd() > (p.armor > 0 ? R.ROT.armoured : R.ROT.chance)) return -1;
+  if (!BITES.has(how) || !z || z.kind === undefined || sim.rnd() > (R.ZOMBIES[z.kind]?.rots ? 1 : p.armor > 0 ? R.ROT.armoured : R.ROT.chance)) return -1;
   const K = R.ZOMBIES[z.kind], a = wrap(Math.atan2(z.x - p.x, z.z - p.z) - p.yaw), front = Math.abs(Math.sin(a)) < 0.45;
   const right = front ? sim.rnd() < 0.5 : a < 0, legs = how === 'grab' || sim.rnd() < (z.low ? 0.9 : K?.fours ? 0.5 : 0.22), i = (legs ? 2 : 0) + (right ? 1 : 0), was = p.rot[i];
   if (was >= 100) return -1;

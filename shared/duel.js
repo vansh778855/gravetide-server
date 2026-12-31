@@ -12,6 +12,7 @@
 import { clamp } from './rng.js';
 import { ST, wrap } from './states.js';
 import { pushStatic } from './island.js';
+import { reborn } from './deep.js';
 import * as R from './rules.js';
 
 const hyp = Math.hypot, D = R.DUEL;
@@ -20,14 +21,15 @@ const f2 = (n) => +n.toFixed(2);
 /** What a survivor's arms are doing about it. v: when the blade came up, dv: the last dodge, both as they saw it. */
 export const ARMS = () => ({ on: false, v: -9, waste: 0, met: true, tired: 0, dv: -9, dx: 0, dz: 0, side: 0 });
 /** What makes one of the five a duellist. */
-export const spirit = (kind) => ({ lives: D.lives, life: 0, bal: 0, tipAt: -9, broken: false, str: null, n: 0, said: null, lead: 0, minds: new Map(), stalk: 1, stalkT: 0, t0: 0, hitT: 0, red: null, marks: marks(kind, 0) });
+export const spirit = (kind) => ({ lives: R.BOSSES[kind].lives ?? D.lives, life: 0, bal: 0, tipAt: -9, broken: false, str: null, n: 0, said: null, lead: 0, minds: new Map(), stalk: 1, stalkT: 0, t0: 0, hitT: 0, red: null, marks: marks(kind, 0) });
 
 /** At which health it calls for others: [first life, second life]. */
-const CALLS = { captain: [[0.5], [0.6, 0.25]], motherrot: [[0.6, 0.25], [0.7, 0.35]], tideking: [[0.55], [0.7, 0.35]] };
+const CALLS = { captain: [[0.5], [0.6, 0.25]], motherrot: [[0.6, 0.25], [0.7, 0.35]], tideking: [[0.55], [0.7, 0.35]], toll: [[0.55], [0.6]], keeper: [[0.5], [0.55]], sterne: [[], [0.6]], undertow: [[0.5], [0.6], []] };
 const marks = (kind, life) => (CALLS[kind]?.[life] ?? []).slice();
 
 /** Is there somebody here worth raising a blade for? */
-export const matched = (sim, p) => !!sim.boss && !p.tower && hyp(sim.boss.x - p.x, sim.boss.z - p.z) < D.near + 4;
+export const matched = (sim, p) => !!sim.boss && !p.tower && hyp(sim.boss.x - p.x, sim.boss.z - p.z) < D.near + 4 || swords(sim, p);
+const swords = (sim, p) => { for (const z of sim.zs.values()) if (z.kind === 'officer' && hyp(z.x - p.x, z.z - p.z) < 14) return true; return false; };
 /** The moment they were looking at when they pressed. */
 const seenAt = (sim, p, v) => (Number.isFinite(v) && v > 0 ? clamp(v, sim.t - 1, sim.t + 0.05) : sim.t);
 /** The moment they are looking at now. */
@@ -59,7 +61,9 @@ export function dodge(sim, p, m) {
   p.slack = Math.min(9, (p.slack ?? 3) + D.far);
   if (p.busy) p.busy = null;
   sim.emit({ e: 'dodge', id: p.id, x: f2(G.dx), z: f2(G.dz) }, null);
-  const z = sim.boss, ux = p.x - z.x, uz = p.z - z.z, d = hyp(ux, uz) || 1;
+  const z = sim.boss;
+  if (!z) return;
+  const ux = p.x - z.x, uz = p.z - z.z, d = hyp(ux, uz) || 1;
   if (d > 9) return;
   const across = (uz * G.dx - ux * G.dz) / d, away = (ux * G.dx + uz * G.dz) / d; // + is their own right hand side
   G.side = Math.abs(across) > 0.5 ? Math.sign(across) : 0;
@@ -72,7 +76,7 @@ export function dodge(sim, p, m) {
 export function finish(sim, p) {
   const z = sim.boss;
   if (!z || z.st !== ST.kneel || p.state !== 'alive' || p.held || p.tower || hyp(p.x - z.x, p.z - z.z) > D.reach + 0.9 || Math.abs(p.y - z.y) > 2 || !sim.build.clear(p.x, p.y + 1.1, p.z, z.x, z.y + 1.1, z.z)) return;
-  const by = D.stand * R.BOSSES[z.kind].scale, b = Math.atan2(p.x - z.x, p.z - z.z); // close enough for a short blade
+  const by = D.stand * z.scale, b = Math.atan2(p.x - z.x, p.z - z.z); // close enough for a short blade
   // from where they stand, or a little round it if there is a wall
   const a = b + (ROUND.find((d) => { const x = z.x + Math.sin(b + d) * by, q = z.z + Math.cos(b + d) * by; return !sim.build.blocked(x, q, p.y) && !pushStatic({ x, z: q }, 0.34, p.y, p.y + 1.5); }) ?? 0);
   Object.assign(z, { st: ST.finish, t: 0, dur: D.finish, step: 0, yaw: a, slayer: p.id });
@@ -117,7 +121,7 @@ export const favourite = (H) => { const n = H.l + H.r + H.b; return n < 2.4 ? 0 
 /** Its balance suffers. The more they are, the less each of them does to it. */
 export function tip(sim, z, n) {
   if (z.lives === undefined || z.broken || z.st === ST.kneel || z.st === ST.finish || z.st === ST.rage) return;
-  z.bal += n / (1 + 0.15 * (sim.team - 1));
+  z.bal += n / (1 + 0.15 * (sim.team - 1)) / (R.BOSSES[z.kind].poise ?? 1);
   z.tipAt = sim.t;
   if (z.bal >= 1) down(sim, z, false);
 }
@@ -166,6 +170,7 @@ export function lose(sim, z, by, how) {
   }
   if (z.life >= z.lives) return sim.slay(z, by, how);
   Object.assign(z, { hp: z.max, bal: 0, broken: false, wary: null, taste: {}, marks: marks(z.kind, z.life), relief: 0 });
+  reborn(sim, z);
   if (z.st !== ST.finish) rise(sim, z);
 }
 
@@ -220,7 +225,7 @@ export function choose(sim, z, p, d) {
   const B = R.BOSSES[z.kind], H = mind(z, p), w = [];
   let sum = 0;
   for (const s of R.STRINGS[z.kind]) {
-    if (s.L > z.life || d > span(B, s) || (s.dash && d < 4.4)) continue;
+    if (s.L > z.life || s.M < z.life || d > span(B, s) || (s.dash && d < 4.4)) continue;
     let q = s.w * (s.L < z.life ? 0.5 : 1) * (s === z.said ? 0.22 : 1);
     const last = R.MOVES[s.s.at(-1)[0]], red = s.s.some(([k]) => R.MOVES[k].red);
     if (red) q *= 0.75 + 1.2 * H.stop; // whoever blocks everything gets what cannot be blocked
@@ -264,6 +269,7 @@ function tell(sim, z, p, H, k) {
 /** The blow is there: everybody within reach answers for themselves, in their own time. */
 export function contact(sim, z) {
   const M = R.MOVES[z.move], C = { x: z.x, y: z.y, z: z.z, yaw: z.yaw, at: z.t0 + z.hitT, life: z.life, k: z.move, last: !z.str || z.n >= z.str.s.length - 1, n: z.n, str: z.str };
+  if (z.move === 'toll') sim.emit({ e: 'fx', k: 'toll', id: z.id, x: f2(z.x), y: f2(z.y), z: f2(z.z), r: R.BOSSES[z.kind].reach + M.reach }, null);
   for (const p of sim.living()) {
     if (p.tower || p.safe > sim.t) continue;
     p.due.push({ at: C.at + D.late, by: sim.t + Math.max(D.late + 0.02, late(p)), test: yes, hit: () => verdict(sim, z, p, M, C) });
