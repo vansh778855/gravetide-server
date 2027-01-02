@@ -63,6 +63,8 @@ export class Sim {
     this.haunt = UNTOUCHED(); // the towers: what is cleared, and what stirs in there now
     this.den = DENS();
     this.box = {}; // what lies in the box of every safe room
+    this.alone = 0; // seconds without anybody who could end the night
+    this.lost = false;
     this.indoors = false; // are all the living inside a tower?
     this.hauntT = 0;
     this.keptAt = undefined;
@@ -286,6 +288,8 @@ export class Sim {
 
   setPhase(ph, left) {
     this.phase = ph;
+    this.lost = false; // did the night end with everybody dead?
+    this.alone = 0;
     this.left = left;
     this.span = left;
     this.h0 = this.hour;
@@ -312,6 +316,7 @@ export class Sim {
     useFelled(this.felled);
     this.#phases(dt);
     this.#players(dt);
+    this.#forsaken(dt);
     if ((this.seasonT += dt) >= 0.5) { season(this, this.seasonT); this.seasonT = 0; }
     if (this.phase !== 'lobby' && this.phase !== 'over') { haunt(this, dt); senses(this, dt); inbound(this); }
     this.hot = this.phase === 'night' || this.phase === 'dusk';
@@ -469,7 +474,18 @@ export class Sim {
   #over() {
     if (this.phase === 'over') return;
     this.setPhase('over', 0);
-    this.emit({ e: 'over', wave: this.wave, players: [...this.players.values()].map((p) => this.pub(p)), retry: !!this.saved }, null);
+    this.lost = true;
+    this.emit(this.verdict(), null);
+  }
+
+  /** What is said when everybody is dead; also to those who come in afterwards, or they could never begin again. */
+  verdict() { return { e: 'over', wave: this.wave, players: [...this.players.values()].map((p) => this.pub(p)), retry: !!this.saved }; }
+
+  /** The last one standing was cut off, or left: nobody else can end this. A short cut loses nothing. */
+  #forsaken(dt) {
+    const l = this.active(), none = this.phase !== 'lobby' && this.phase !== 'over' && l.length > 0 && l.every((p) => p.state === 'dead');
+    this.alone = none ? this.alone + dt : 0;
+    if (this.alone > ([...this.players.values()].some((p) => p.gone && p.state === 'alive') ? 20 : 3)) this.#over();
   }
 
   // ------------------------------------------------------------- spawning --

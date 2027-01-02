@@ -16,6 +16,7 @@ export const BN = CELLS; // cells run -BN..BN-1
 export const SINK = 1.9; // how far a foundation can reach down
 const B0 = CAMP_Y * 10;
 const TH = 0.13; // half thickness of a wall
+const SOLID = { wood: 0.15, metal: 0.13, stone: 0.23, brick: 0.21 }; // and of what one sees of it
 const CH = 12; // metres to a side of the squares pieces are filed under
 const fileOf = (x, z) => (Math.floor(x / CH) + 64) * 128 + Math.floor(z / CH) + 64;
 export const TYPES = Object.keys(PIECES);
@@ -538,11 +539,11 @@ export class Build {
   blocked(x, z, y, r = 0.35) { return !!this.push({ x, z }, r, y + 0.1, y + 1.5, true); }
 
   /** How far along a line this wall or floor stands, its openings counted as solid; -1 when it is missed or only grazed. */
-  #meet(p, o, d) {
+  #meet(p, o, d, flat = 0.09) {
     const s = slotOf(p), floor = s === 'F' || s === 'R';
     if ((s !== 'E' && !floor) || p.t === 'barricade' || p.t === 'fence' || p.t === 'gate') return -1;
     const n = floor ? 1 : p.d ? 0 : 2, c = floor ? p.cy : p.d ? p.cx : p.cz;
-    if (Math.abs(d[n]) < 0.09) return -1;
+    if (Math.abs(d[n]) < flat) return -1;
     const t = (c - o[n]) / d[n];
     if (t < 0) return -1;
     const x = o[0] + d[0] * t - p.cx, y = o[1] + d[1] * t - p.cy, z = o[2] + d[2] * t - p.cz, h = CELL / 2 + 0.12;
@@ -558,17 +559,25 @@ export class Build {
     return best;
   }
 
-  /** Walls and floors of ours a straight line passes, together with the rest of each of those walls. Old walls stay out of it. */
-  crossed(o, d, len) {
-    const out = new Set(), all = [];
-    this.around(o[0] - 13, o[2] - 13, o[0] + 13, o[2] + 13, (p) => all.push(p));
-    for (const p of all) { const t = this.#meet(p, o, d); if (t >= 0 && t <= len) out.add(p); }
-    // a wall is one thing to the eye: take its neighbours in the same line along
-    for (const p of [...out]) for (const q of all) {
-      if (slotOf(q) !== slotOf(p) || Math.abs(q.cx - o[0]) + Math.abs(q.cz - o[2]) > 13) continue;
-      if (slotOf(p) !== 'E' ? q.L === p.L : q.d === p.d && (p.d ? q.x === p.x : q.z === p.z)) out.add(q);
-    }
+  /** The walls, floors and eaves of ours that a straight line passes. n: which way it faces (0 x, 1 y, 2 z), c: where it stands, t: how far along,
+   *  h: half its thickness, door: the line goes through a doorway. Old walls stay out of it. */
+  planes(o, d, len) {
+    const out = [];
+    this.around(o[0] - len - 2, o[2] - len - 2, o[0] + len + 2, o[2] + len + 2, (p) => {
+      const t = this.#meet(p, o, d, 0.004);
+      if (t < 0 || t > len) return;
+      const E = slotOf(p) === 'E', n = E ? (p.d ? 0 : 2) : 1, c = E ? (p.d ? p.cx : p.cz) : p.cy;
+      let q = out.find((w) => w.n === n && Math.abs(w.c - c) < 0.01);
+      if (!q) out.push(q = { n, c, t, h: 0, door: false, p });
+      q.h = Math.max(q.h, SOLID[p.m] ?? 0.22);
+      if (p.t === 'door' && Math.abs(p.d ? o[2] + d[2] * t - p.cz : o[0] + d[0] * t - p.cx) < 0.68 && o[1] + d[1] * t < p.cy + 2.3) q.door = true;
+    });
     return out;
+  }
+
+  /** All of one wall, for a wall is one thing to the eye: everything in the same line as one of these planes. */
+  along(q, x, z, out) {
+    this.around(x - 13, z - 13, x + 13, z + 13, (p) => { if (slotOf(p) === 'E' && (p.d ? 0 : 2) === q.n && Math.abs((p.d ? p.cx : p.cz) - q.c) < 0.01) out.add(p); });
   }
 
   /** Furniture and hangings that would stand before a lens: what it nearly touches, and what lies between it and the one it follows. */

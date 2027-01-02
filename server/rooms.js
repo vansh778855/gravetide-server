@@ -9,6 +9,7 @@ const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, they read as 1 and 0
 const HOLD_SEAT = 600; // seconds a dropped player keeps their place
 const KEEP_EMPTY = 900; // seconds an abandoned camp waits for someone to return, before it is put away as a copy
 const PUT_AWAY = 400; // camps kept as copies
+const STUCK = 45; // seconds the living wait in a lost camp before it goes back to the morning
 const HAND_OUT = 60; // seconds between two copies for the phones, by day
 const HUSHED = 3000; // ms of silence after which a line counts as cut when the same phone knocks again
 const MAX_LAG = 24 * 1024; // bytes waiting in a socket before pictures are held back
@@ -19,7 +20,7 @@ export { cleanName };
 /** One camp: a simulation and the sockets that watch it. */
 export class Room {
   constructor(code, open, { onScore = () => {}, idle = KEEP_EMPTY, mode = 'endless' } = {}) {
-    Object.assign(this, { code, open, onScore, idle, copyT: 0 }); // open: quick match may send strangers here
+    Object.assign(this, { code, open, onScore, idle, copyT: 0, idleT: 0 }); // open: quick match may send strangers here
     this.members = new Map();
     this.seats = new Map(); // belongings of people who were here once, by face
     this.nid = 1;
@@ -96,6 +97,7 @@ export class Room {
     m.base = null;
     m.ack = 0;
     m.out = [this.#card(m), this.sim.full(m.id), { e: 'warp', id: m.id, x: p.x, y: p.y, z: p.z, yaw: p.yaw }];
+    if (this.sim.lost) m.out.push(this.sim.verdict()); // the window in which one begins again
     p.tele = true;
   }
 
@@ -204,6 +206,9 @@ export class Room {
     }
     for (const m of [...this.members.values()]) if (!m.ws && (m.away += dt) > HOLD_SEAT) this.leave(m);
     this.sim.tick(dt);
+    // somebody walks about after the end and nobody has chosen: the morning comes back by itself
+    this.idleT = this.sim.phase === 'over' && this.sim.living().length ? this.idleT + dt : 0;
+    if (this.idleT > STUCK) { this.idleT = 0; this.sim.restore(this.sim.saved); }
     if (this.sim.phase === 'day' && (this.copyT += dt) > HAND_OUT) this.#handOut(); // a phone may be put away without a word
     const f = freeze(this.sim), memo = new Map(), calm = !f.zs.length;
     for (const m of this.members.values()) {
